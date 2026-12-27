@@ -4,9 +4,10 @@ import * as pdfjsLib from "pdfjs-dist";
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.mjs", import.meta.url).toString();
 
 type PdfSourceViewerProps = {
-  sourceId: number;
+  sourceId?: number;
+  fileData?: ArrayBuffer;
   title: string;
-  onOpenOriginal: () => void;
+  onOpenOriginal?: () => void;
 };
 
 type PdfBridge = {
@@ -26,7 +27,7 @@ async function loadPdfDocument(data: Uint8Array) {
   }
 }
 
-function PdfSourceViewer({ sourceId, title, onOpenOriginal }: PdfSourceViewerProps) {
+function PdfSourceViewer({ sourceId, fileData, title, onOpenOriginal }: PdfSourceViewerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const documentRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
@@ -57,7 +58,7 @@ function PdfSourceViewer({ sourceId, title, onOpenOriginal }: PdfSourceViewerPro
           throw new Error("Electron preload API is unavailable");
         }
 
-        const result = await bridge.getSourcePdfData(sourceId);
+        const result = fileData ? { ok: true, data: fileData, error: undefined } : await bridge.getSourcePdfData(sourceId!);
         if (!result.ok || !result.data) {
           throw new Error(result.error ?? "PDF data unavailable");
         }
@@ -82,7 +83,7 @@ function PdfSourceViewer({ sourceId, title, onOpenOriginal }: PdfSourceViewerPro
       }
     }
 
-    if (sourceId) {
+    if (sourceId || fileData) {
       loadDocument();
     }
 
@@ -96,7 +97,7 @@ function PdfSourceViewer({ sourceId, title, onOpenOriginal }: PdfSourceViewerPro
         console.error("[pdf] cleanup failed", error);
       });
     };
-  }, [sourceId]);
+  }, [sourceId, fileData]);
 
   useEffect(() => {
     let disposed = false;
@@ -181,7 +182,7 @@ function PdfSourceViewer({ sourceId, title, onOpenOriginal }: PdfSourceViewerPro
         <button onClick={() => setScale((current) => Math.max(0.6, Number((current - 0.15).toFixed(2))))}>-</button>
         <span>{Math.round(scale * 100)}%</span>
         <button onClick={() => setScale((current) => Math.min(2.4, Number((current + 0.15).toFixed(2))))}>+</button>
-        <button onClick={onOpenOriginal}>Open Original</button>
+        {onOpenOriginal && <button onClick={onOpenOriginal}>Open Original</button>}
       </div>
       <div className="pdf-canvas-stage">
         {status ? <div className="pdf-status">{status}</div> : null}

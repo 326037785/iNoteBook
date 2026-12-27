@@ -1,3 +1,5 @@
+import FolderWorkspace from "./components/FolderWorkspace";
+import type { FolderApi } from "../types/folders";
 import WorkspaceSidebar, { useDrawerLayout } from "./components/WorkspaceSidebar";
 import ProjectHome from "./components/ProjectHome";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -32,6 +34,7 @@ type ImportHistoryRecord = {
 declare global {
   interface Window {
     iNoteBook?: {
+      folders: FolderApi;
       listProjects: () => Promise<ProjectSummary[]>;
       createProject: (payload: { title: string; description?: string }) => Promise<Omit<ProjectSummary, "noteCount" | "sourceCount">>;
       updateProject: (payload: { id: number; title: string; description?: string }) => Promise<{ ok: boolean; error?: string }>;
@@ -215,6 +218,8 @@ function getSourceSnippetFromSelection(selection: string, content: string, query
 }
 
 function App() {
+  const [folders, setFolders] = useState<string[]>([]);
+  const [folder, setFolder] = useState<string | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -229,13 +234,22 @@ function App() {
     }
     const result = await window.iNoteBook.listProjects();
     setProjects(result);
+    setFolders(await window.iNoteBook.folders.list());
   }
 
-  async function createProject(title: string) {
+  async function chooseFolder(title?: string) {
     if (!window.iNoteBook) return;
-    const project = await window.iNoteBook.createProject({ title });
-    await refreshProjects();
-    setActiveProjectId(project.id);
+    const selected = await window.iNoteBook.folders.choose(title);
+    if (selected) {
+      setFolders(await window.iNoteBook.folders.list());
+      setFolder(selected);
+    }
+  }
+
+  async function forgetFolder(root: string) {
+    if (!window.iNoteBook || !window.confirm("Remove this folder from Projects? All files will stay on disk.")) return;
+    await window.iNoteBook.folders.forget(root);
+    setFolders(await window.iNoteBook.folders.list());
   }
 
   async function renameProject(project: ProjectSummary, title: string) {
@@ -272,6 +286,9 @@ function App() {
     localStorage.setItem("inotebook_theme", themeName);
   }, [themeName]);
 
+  if (folder && window.iNoteBook) {
+    return <FolderWorkspace key={folder} root={folder} api={window.iNoteBook.folders} theme={themeName} onBack={() => setFolder(null)} />;
+  }
   const activeProject = projects.find(project => project.id === activeProjectId);
   if (activeProject) {
     return <ProjectWorkspace key={activeProject.id} project={activeProject} themeName={themeName}
@@ -282,7 +299,8 @@ function App() {
   }
   return (
     <div className={"app-shell home-shell theme-" + themeName}>
-      <ProjectHome projects={projects} onOpen={setActiveProjectId} onCreate={createProject}
+      <ProjectHome projects={projects} onOpen={setActiveProjectId} onCreate={chooseFolder}
+        folders={folders} onFolder={setFolder} onForget={forgetFolder}
         onRename={renameProject} onDelete={deleteProject} />
       {loadFailed && <p role="alert">Failed to load projects</p>}
     </div>

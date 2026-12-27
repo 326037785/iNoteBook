@@ -1,6 +1,14 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("iNoteBook", {
+  folders: {
+    list: () => ipcRenderer.invoke("folders:list"),
+    choose: title => ipcRenderer.invoke("folders:choose", title),
+    forget: root => ipcRenderer.invoke("folders:forget", root),
+    entries: (root, dir) => ipcRenderer.invoke("folders:entries", root, dir),
+    read: (root, file) => ipcRenderer.invoke("folders:read", root, file),
+    save: (root, file, text, revision) => ipcRenderer.invoke("folders:save", root, file, text, revision)
+  },
   listProjects: () => ipcRenderer.invoke("projects:list"),
   createProject: (payload) => ipcRenderer.invoke("projects:create", payload),
   updateProject: (payload) => ipcRenderer.invoke("projects:update", payload),

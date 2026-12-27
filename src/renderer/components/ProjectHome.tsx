@@ -4,17 +4,21 @@ import type { ProjectSummary } from "../../types/note";
 type ProjectHomeProps = {
   projects: ProjectSummary[];
   onOpen: (id: number) => void;
-  onCreate: (title: string) => Promise<void>;
+  folders: string[];
+  onFolder: (root: string) => void;
+  onForget: (root: string) => Promise<void>;
+  onCreate: (title?: string) => Promise<void>;
   onRename: (project: ProjectSummary, title: string) => Promise<void>;
   onDelete: (project: ProjectSummary) => Promise<void>;
 };
 
-export default function ProjectHome({ projects, onOpen, onCreate, onRename, onDelete }: ProjectHomeProps) {
+export default function ProjectHome({ projects, folders, onFolder, onForget, onOpen, onCreate, onRename, onDelete }: ProjectHomeProps) {
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<ProjectSummary | "new" | null>(null);
   const [title, setTitle] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const directories = folders.filter(root => root.toLowerCase().includes(query.trim().toLowerCase()));
   const matches = projects.filter(p => p.title.toLowerCase().includes(query.trim().toLowerCase()));
 
   async function apply(action: () => Promise<void>) {
@@ -36,9 +40,10 @@ export default function ProjectHome({ projects, onOpen, onCreate, onRename, onDe
     <main className="project-home">
       <div className="home-brand">iNoteBook</div>
       <header>
-        <h1>Projects <small>{projects.length}</small></h1>
+        <h1>Projects <small>{projects.length + folders.length}</small></h1>
         <input type="search" aria-label="Find project" placeholder="Find project" value={query}
           onChange={e => setQuery(e.target.value)} />
+        <button disabled={busy} onClick={() => void apply(() => onCreate())}>Open Folder</button>
         <button className="home-primary" disabled={busy} onClick={() => { setEditing("new"); setTitle(""); }}>+ New project</button>
       </header>
       {editing && (
@@ -55,11 +60,23 @@ export default function ProjectHome({ projects, onOpen, onCreate, onRename, onDe
       )}
       {error && <p role="alert">{error}</p>}
       <div className="project-grid">
+        {directories.map(root => (
+          <article key={root}>
+            <button className="project-open" disabled={busy} onClick={() => onFolder(root)}>
+              <strong>{root.split(/[\\/]/).pop() || root}</strong>
+              <span>{root}</span>
+            </button>
+            <footer>
+              <small>Folder</small>
+              <button disabled={busy} onClick={() => void apply(() => onForget(root))}>Remove</button>
+            </footer>
+          </article>
+        ))}
         {matches.map(p => (
           <article key={p.id}>
             <button className="project-open" disabled={busy} onClick={() => onOpen(p.id)}>
               <strong>{p.title}</strong>
-              <span>{p.noteCount} {p.noteCount === 1 ? "note" : "notes"} · {p.sourceCount} {p.sourceCount === 1 ? "source" : "sources"}</span>
+              <span>SQLite &middot; {p.noteCount} {p.noteCount === 1 ? "note" : "notes"} · {p.sourceCount} {p.sourceCount === 1 ? "source" : "sources"}</span>
             </button>
             <footer>
               <time dateTime={p.updatedAt}>{new Date(p.updatedAt).toLocaleDateString()}</time>
@@ -69,7 +86,7 @@ export default function ProjectHome({ projects, onOpen, onCreate, onRename, onDe
           </article>
         ))}
       </div>
-      {!matches.length && <p>No matching project.</p>}
+      {!directories.length && !matches.length && <p>No matching project.</p>}
     </main>
   );
 }

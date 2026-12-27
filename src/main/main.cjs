@@ -440,6 +440,16 @@ async function createWindow() {
   mainWindow.webContents.on("will-frame-navigate", (event) => {
     if (!event.isMainFrame && !["about:srcdoc", "about:blank"].includes(event.url)) event.preventDefault();
   });
+  mainWindow.webContents.on("will-prevent-unload", event => {
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: "warning",
+      message: "A folder note has unsaved changes or a file operation is in progress.",
+      buttons: ["Keep editing", "Leave anyway"],
+      defaultId: 0,
+      cancelId: 0
+    });
+    if (choice === 1) event.preventDefault();
+  });
   mainWindow.on("closed", () => { mainWindow = null; });
   await mainWindow.loadURL(getOfflineUrl());
 }
@@ -468,6 +478,31 @@ async function openNotebook() {
 }
 
 function registerIpcHandlers() {
+  const folders = require("../storage/folders.cjs").folderStore(app.getPath("userData"));
+  const folderActions = {
+    list: folders.list,
+    entries: folders.entries,
+    forget: folders.forget,
+    read: folders.read,
+    save: folders.save,
+    async choose(title) {
+      const create = title !== undefined;
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: create ? "Choose a parent directory for " + title : "Open folder",
+        buttonLabel: create ? "Create project here" : "Open folder",
+        properties: ["openDirectory"]
+      });
+      if (result.canceled || !result.filePaths.length) return null;
+      return folders.register(result.filePaths[0], title);
+    }
+  };
+  for (const [name, action] of Object.entries(folderActions)) {
+    ipcMain.handle("folders:" + name, (event, ...args) => {
+      if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("Workspace required");
+      return action(...args);
+    });
+  }
+
   ipcMain.handle("projects:list", async () => listProjects());
   ipcMain.handle("projects:create", async (_event, payload) => createProject(payload ?? {}));
   ipcMain.handle("projects:update", async (_event, payload) => updateProject(payload ?? {}));

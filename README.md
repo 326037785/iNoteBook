@@ -4,7 +4,14 @@ iNoteBook opens a local workspace for projects, sources, and Markdown notes. Wor
 
 ## Projects
 
-The home page lists projects by recent activity with note and source counts. Create a project or open a card. Use **All projects** to return. Within a project, **Notes** and **Sources** share one search field. **More** contains theme, reading width, export, tags and version history. Import history covers all projects.
+**New project** creates a named subfolder in a parent directory you choose. **Open Folder** links an existing directory. Both use ordinary files. **Remove** forgets the shortcut and leaves the directory intact.
+
+- Browse one directory at a time. Filter by filename or use the up arrow to return to the parent. Dot-prefixed entries, linked paths, node_modules and __pycache__ are skipped.
+- **New note** (Ctrl+N) starts a Markdown draft in the current directory. Enter a filename or let the first heading or line supply it. Press Ctrl+S to write the file. Folder notes use explicit saves.
+- Edit UTF-8 Markdown and TXT in place. Preview PDF, HTML and common images. Markdown supports relative PNG, JPEG, WebP and GIF images within the project.
+- The listing refreshes on focus. **More → Reload from disk** reads the current file again. If the file changed outside the app, **Save a copy** prepares a separate Markdown draft. Press Ctrl+S to save it.
+
+Existing **SQLite** cards retain Notes, Sources, search, versions and automatic saves. Use **All projects** to return from either workspace.
 
 ## Laptop layout
 
@@ -14,14 +21,14 @@ Drag the sidebar edge to resize it. Double-click it to return to automatic sizin
 
 - Choose **New note** and paste into the editor. Rich selections convert to editable Markdown, including headings, lists, tables, fenced code and KaTeX with embedded TeX. Use Ctrl+Shift+V for plain text. Save with Ctrl+S.
 - Ctrl+Enter switches between editing and preview. Choose enhanced Markdown for math and Mermaid, GitHub Markdown for tables and tasks, or CommonMark. Split shows the Markdown source and preview together.
-- **Sources → Add Sources** imports UTF-8 .html and .htm files as snapshots in SQLite. Use **View source** to inspect markup. A pasted document beginning with an HTML doctype or html tag opens as HTML on Preview. Choose **HTML preview** manually for a fragment or a single fenced html block. Export as HTML from this view to keep the page source.
+- In SQLite projects, **Sources → Add Sources** imports UTF-8 .html and .htm files as snapshots in SQLite. Use **View source** to inspect markup. A pasted document beginning with an HTML doctype or html tag opens as HTML on Preview. Choose **HTML preview** manually for a fragment or a single fenced html block. In SQLite projects, export as HTML from this view to keep the page source.
 - HTML opens in a sandboxed Chromium frame. Enable **Run scripts** only for trusted interactive lessons. Use self-contained pages with embedded styles, scripts and images. Remote dependencies and sidecar folders are unavailable in preview.
 
 ## Project Structure
 
 - `src/main/`: Electron main process, app menu, IPC handlers, file dialogs, source importing, and local PDF serving.
 - `src/renderer/`: React offline workspace UI.
-- `src/storage/`: SQLite persistence for projects, sources, notes, versions, and import history.
+- `src/storage/`: Folder access, project shortcuts and SQLite persistence.
 - `src/types/`: shared TypeScript types.
 - `toDoList/`: phase plans and acceptance records.
 - `tutorial/`: user and developer notes.
@@ -50,7 +57,9 @@ pnpm run build:win
 
 Build output is written to `release/`. Run `pnpm run build:renderer` followed by `node scripts/check-layout.cjs` to check the responsive workspace in an isolated Electron profile.
 
-## Offline Workspace Model
+Run `node --test scripts/check-folders.cjs` for filesystem checks with a temporary directory.
+
+## SQLite Workspace Model
 
 - A project is the main workspace unit.
 - Sources are imported reference files such as PDF, TXT, MD, and HTML.
@@ -60,7 +69,7 @@ Build output is written to `release/`. Run `pnpm run build:renderer` followed by
 
 ## Local Data
 
-Offline data is stored in SQLite at the Electron user data path as `inotebook.sqlite`.
+The Electron user data directory holds `folders.json`, a list of absolute folder paths, and `inotebook.sqlite` for SQLite projects. Folder contents stay in place. Opening a folder creates no metadata inside it.
 
 Imported sources currently reference original files by path. Deleting a source from the app does not delete the original file unless the user explicitly confirms original-file deletion.
 
