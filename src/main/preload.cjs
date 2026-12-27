@@ -6,6 +6,11 @@ contextBridge.exposeInMainWorld("iNoteBook", {
     choose: title => ipcRenderer.invoke("folders:choose", title),
     forget: root => ipcRenderer.invoke("folders:forget", root),
     entries: (root, dir) => ipcRenderer.invoke("folders:entries", root, dir),
+    search: (root, query, content) => ipcRenderer.invoke("folders:search", root, query, content),
+    asset: (root, dir, bytes, mime) => ipcRenderer.invoke("folders:asset", root, dir, bytes, mime),
+    rename: (root, file, name) => ipcRenderer.invoke("folders:rename", root, file, name),
+    trash: (root, file, dirty) => ipcRenderer.invoke("folders:trash", root, file, dirty),
+    pdf: (root, file, begin, end, version) => ipcRenderer.invoke("folders:pdf", root, file, begin, end, version),
     read: (root, file) => ipcRenderer.invoke("folders:read", root, file),
     save: (root, file, text, revision) => ipcRenderer.invoke("folders:save", root, file, text, revision)
   },
@@ -18,6 +23,7 @@ contextBridge.exposeInMainWorld("iNoteBook", {
   searchNotes: (query, projectId) => ipcRenderer.invoke("notes:search", query, projectId),
   getNote: (id) => ipcRenderer.invoke("notes:get", id),
   saveNote: (payload) => ipcRenderer.invoke("notes:save", payload),
+  renameNote: (id, title) => ipcRenderer.invoke("notes:rename", id, title),
   deleteNote: (id) => ipcRenderer.invoke("notes:delete", id),
   listNoteVersions: (noteId) => ipcRenderer.invoke("notes:versions", noteId),
   restoreNoteVersion: (noteId, versionId) => ipcRenderer.invoke("notes:restore-version", noteId, versionId),
@@ -31,6 +37,6 @@ contextBridge.exposeInMainWorld("iNoteBook", {
   searchSources: (query, projectId, sourceType) => ipcRenderer.invoke("sources:search", query, projectId, sourceType),
   getSource: (id) => ipcRenderer.invoke("sources:get", id),
   deleteSource: (payload) => ipcRenderer.invoke("sources:delete", payload),
-  getSourcePdfData: (id) => ipcRenderer.invoke("sources:pdf-data", id),
+  getSourcePdfData: (id, begin, end, version) => ipcRenderer.invoke("sources:pdf-data", id, begin, end, version),
   openSourceFile: (filePath) => ipcRenderer.invoke("shell:open-path", filePath)
 });

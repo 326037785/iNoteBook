@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FolderFile } from "../../types/folders";
 import { pasteMarkdown } from "../markdown";
 import { iconFor, TreeIcon } from "./FolderContents";
@@ -10,7 +10,7 @@ const TabPreview = memo(RichPreview);
 
 export type FileTab = {
   id: number;
-  file: FolderFile;
+  file: Extract<FolderFile, { kind: "text" }> | { kind: "pdf" | "image" };
   path: string;
   draftDir: string;
   draftName: string;
@@ -33,10 +33,11 @@ type TabProps = {
   root: string;
   busy: boolean;
   select: (tab: FileTab) => void;
+  menu: (event: React.MouseEvent, tab: FileTab) => void;
   close: (tab: FileTab) => void;
 };
 
-export function FileTabs({ tabs, activeId, root, busy, select, close }: TabProps) {
+export function FileTabs({ tabs, activeId, root, busy, select, close, menu }: TabProps) {
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = bar.current!;
@@ -64,6 +65,7 @@ export function FileTabs({ tabs, activeId, root, busy, select, close }: TabProps
         const dot = tab.path ? name.lastIndexOf(".") : -1;
         return (
           <div key={tab.id} className={"file-tab" + (active ? " current-tab" : "")} title={full}
+            onContextMenu={event => menu(event, tab)}
             onAuxClick={event => { if (event.button === 1) close(tab); }}>
             <button role="tab" aria-selected={active} aria-controls={"pane-" + tab.id}
               aria-label={name + (duplicate ? " · " + (folder || "/") : "") + (dirty ? " · Unsaved" : "")}
@@ -89,29 +91,95 @@ export function FileTabs({ tabs, activeId, root, busy, select, close }: TabProps
   );
 }
 
-// Keep each editor mounted so Chromium retains its selection, undo history and scroll position.
-export const FilePane = memo(function FilePane({ tab, root, active, busy, change }: {
-  tab: FileTab; root: string; active: boolean; busy: boolean; change: (id: number, text: string) => void;
+// Keep binary buffers inside the disposable viewer, never in tab history.
+function ImageViewer({ root, tab }: { root: string; tab: FileTab }) {
+  const [src, setSrc] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    let url = "";
+    setError(""); setSrc("");
+    window.iNoteBook!.folders.read(root, tab.path).then(file => {
+      if (!live) return;
+      if (file.kind === "image") {
+        url = URL.createObjectURL(new Blob([file.data], { type: file.mime }));
+        setSrc(url);
+      }
+    }).catch(err => { if (live) setError(String(err)); });
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [root, tab.path, tab.file]);
+  if (src) return <img className="folder-image" src={src} alt={tab.path} />;
+  return <p>{error || "Loading…"}</p>;
+}
+
+export const FilePane = memo(function FilePane({ tab, root, active, side, busy, change, insert, swap, dismiss }: {
+  tab: FileTab; root: string; active: boolean; side: boolean; busy: boolean;
+  change: (id: number, text: string) => void;
+  insert: (tab: FileTab, el: HTMLTextAreaElement, images: File[]) => void;
+  swap: () => void; dismiss: () => void;
 }) {
   const { path, file, text, view, mode, draftDir } = tab;
   const editable = !/\.html?$/i.test(path);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const position = useRef({ page: 1, scale: 1.15 });
+  const top = useRef(0);
+  const visible = active || side;
+  const [warm, setWarm] = useState(true);
+  useEffect(() => {
+    if (visible) { setWarm(true); return; }
+    const timer = setTimeout(() => setWarm(false), 15000);
+    return () => clearTimeout(timer);
+  }, [visible]);
+  const mounted = visible || warm;
   useLayoutEffect(() => {
-    if (active && editable) editor.current?.focus({ preventScroll: true });
-  }, [active, editable, view]);
+    if (active && editable && (view === "edit" || view === "split")) editor.current?.focus({ preventScroll: true });
+    const preview = panel.current?.querySelector(".preview");
+    if (visible && preview) preview.scrollTop = top.current;
+  }, [active, side, editable, view, visible]);
+  function images(files: FileList) {
+    return Array.from(files).filter(f => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+  }
+  const html = view === "html" || (side && !editable);
+  const showEditor = !side && (view === "edit" || view === "split");
   return (
-    <section role="tabpanel" id={"pane-" + tab.id} aria-label={tabName(tab)} hidden={!active}
-      className={"panes " + (view === "split" ? "split" : "")}>
-      {file.kind === "pdf" ? <PdfSourceViewer title={path} fileData={file.data} />
-        : file.kind === "image" ? <img className="folder-image" src={file.url} alt={path} />
-        : view === "html" ? <HtmlPreview html={htmlDocument(text)} />
-        : <>
-          {view !== "preview" && <textarea ref={editor} className="editor" value={text} readOnly={!editable || busy}
-            onChange={event => change(tab.id, event.target.value)} onPaste={editable ? pasteMarkdown : undefined}
-            placeholder="Write or paste Markdown here" />}
-          {view !== "edit" && <TabPreview markdown={text} mode={mode} imageRoot={root}
-            imageDir={path ? path.split("/").slice(0, -1).join("/") : draftDir} />}
-        </>}
+    <section ref={panel} role="tabpanel" id={"pane-" + tab.id} aria-label={tabName(tab)} hidden={!visible}
+      className={"document-pane" + (side ? " reference" : "")}
+      onScrollCapture={e => {
+        const el = e.target as HTMLElement;
+        if (visible && el.classList.contains("preview")) top.current = el.scrollTop;
+      }}>
+      {side && <div className="reference-bar">
+        <strong title={path}>{tabName(tab)}</strong>
+        <button disabled={busy} onClick={swap}>Swap</button>
+        <button aria-label="Close reference" onClick={dismiss}>×</button>
+      </div>}
+      <div className={"panes " + (!side && view === "split" ? "split" : "")}>
+        {file.kind === "pdf" ? visible && <PdfSourceViewer root={root} title={path} reload={file} position={position.current} />
+          : file.kind === "image" ? mounted && <ImageViewer root={root} tab={tab} />
+          : <>
+            <textarea hidden={!showEditor} ref={editor} className="editor" value={text} readOnly={!editable || busy}
+              onChange={event => change(tab.id, event.target.value)}
+              onPaste={event => {
+                if (!editable || busy) return;
+                const files = images(event.clipboardData.files);
+                if (files.length && !event.clipboardData.getData("text/plain")) {
+                  event.preventDefault(); insert(tab, event.currentTarget, files);
+                } else pasteMarkdown(event);
+              }}
+              onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
+              onDrop={event => {
+                if (!event.dataTransfer.files.length) return;
+                event.preventDefault();
+                const files = images(event.dataTransfer.files);
+                if (editable && !busy && files.length) insert(tab, event.currentTarget, files);
+              }}
+              placeholder="Write or paste Markdown here" />
+            {mounted && (html ? <HtmlPreview html={htmlDocument(text)} />
+              : (side || view !== "edit") && <TabPreview markdown={text} mode={mode} imageRoot={root}
+                imageDir={path ? path.split("/").slice(0, -1).join("/") : draftDir} />)}
+          </>}
+      </div>
     </section>
   );
 });

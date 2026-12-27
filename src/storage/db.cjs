@@ -889,6 +889,15 @@ async function listImportHistory(limit = 30) {
   );
 }
 
+async function renameNote(id, title) {
+  if (!Number.isSafeInteger(id) || typeof title !== "string" || !title.trim()) throw new Error("A title is required");
+  await snapshotCurrentNoteIfNeeded(id);
+  const now = new Date().toISOString();
+  const result = await db.run("UPDATE notes SET title = ?, updated_at = ? WHERE id = ?", [title.trim(), now, id]);
+  if (!result.changes) throw new Error("Note no longer exists");
+  await db.run("UPDATE projects SET updated_at = ? WHERE id = (SELECT project_id FROM notes WHERE id = ?)", [now, id]);
+}
+
 async function deleteNote(id) {
   if (!db) {
     throw new Error("Database has not been initialized");
@@ -910,6 +919,7 @@ module.exports = {
   saveNote,
   getNote,
   getNoteBySourcePath,
+  renameNote,
   deleteNote,
   listNoteVersions,
   restoreNoteVersion,

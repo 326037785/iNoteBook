@@ -12,6 +12,7 @@ type Props = {
   currentDir: string;
   busy: boolean;
   toggle: (dir: string) => void;
+  menu: (event: React.MouseEvent, path: string) => void;
   open: (path: string) => void;
 };
 
@@ -75,6 +76,7 @@ export default function FolderContents(props: Props) {
               data-current-folder={entry.directory && props.currentDir === next || undefined}
               aria-expanded={entry.directory ? isOpen : undefined}
               aria-current={selected === next ? "page" : undefined}
+              onContextMenu={event => { if (!entry.directory) props.menu(event, next); }}
               onClick={() => entry.directory ? toggle(next) : open(next)}>
               <TreeIcon type={iconFor(entry)} />
               <span>{entry.name}</span>

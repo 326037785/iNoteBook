@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 
 type Props = Pick<ComponentProps<"img">, "width" | "height" | "title" | "alt"> & {
   src: string;
@@ -33,21 +33,44 @@ function imageLocation(src: string, root: string | undefined, dir: string) {
 
 export default function MarkdownImage({ root, dir, src, alt, ...attributes }: Props) {
   const { file, remote } = imageLocation(src, root, dir);
+  const holder = useRef<HTMLSpanElement>(null);
+  const [near, setNear] = useState(false);
   const [local, setLocal] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!root || !file) return;
+    if (!file) return;
+    const el = holder.current!;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting && el.offsetHeight) el.style.minHeight = el.offsetHeight + "px";
+      setNear(entry.isIntersecting);
+    }, { root: el.closest(".preview"), rootMargin: "600px 0px" });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [file]);
+  useEffect(() => {
+    if (!root || !file || !near) return;
     let active = true;
+    let url = "";
+    setFailed(false);
     window.iNoteBook?.folders.read(root, file).then(image => {
-      if (active) setLocal(image.kind === "image" ? image.url : "");
+      if (!active) return;
+      if (image.kind === "image") url = URL.createObjectURL(new Blob([image.data], { type: image.mime }));
+      setLocal(url);
     }).catch(() => { if (active) setLocal(""); });
-    return () => { active = false; };
-  }, [root, file]);
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+      setLocal(null);
+    };
+  }, [root, file, near]);
 
-  if (file && local === null) return <span>{alt}</span>;
   const url = local || remote;
   const label = alt || file?.split("/").pop() || "Image unavailable";
-  if (!url || failed) return remote ? <a href={remote}>{label}</a> : <span>{label}</span>;
-  return <img {...attributes} src={url} alt={alt ?? ""} loading="lazy" referrerPolicy="no-referrer"
-    onError={() => setFailed(true)} />;
+  const content = !url || failed ? (remote ? <a href={remote}>{label}</a> : <span>{label}</span>)
+    : <img {...attributes} data-original-src={src} src={url} alt={alt ?? ""} loading="lazy" referrerPolicy="no-referrer"
+      onLoad={() => { if (holder.current) holder.current.style.minHeight = ""; }}
+      onError={() => setFailed(true)} />;
+  return file ? <span ref={holder} className="local-image" style={{ width: attributes.width ? "100%" : undefined }}>
+    {near && local !== null ? content : alt || null}
+  </span> : content;
 }

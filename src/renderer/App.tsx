@@ -3,6 +3,7 @@ import type { FolderApi } from "../types/folders";
 import WorkspaceSidebar, { useDrawerLayout } from "./components/WorkspaceSidebar";
 import ProjectHome from "./components/ProjectHome";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import RenameDialog from "./components/RenameDialog";
 import PdfSourceViewer from "./components/PdfSourceViewer";
 import HtmlPreview, { htmlDocument } from "./components/HtmlPreview";
 import { pasteMarkdown } from "./markdown";
@@ -55,6 +56,7 @@ declare global {
         isFavorite?: boolean;
         tags?: string;
       }) => Promise<{ id: number }>;
+      renameNote: (id: number, title: string) => Promise<void>;
       deleteNote: (id: number) => Promise<{ ok: boolean }>;
       listNoteVersions: (noteId: number) => Promise<NoteVersion[]>;
       restoreNoteVersion: (noteId: number, versionId: number) => Promise<{ ok: boolean }>;
@@ -79,7 +81,7 @@ declare global {
       searchSources: (query: string, projectId?: number | null, sourceType?: SourceFilter) => Promise<SourceSummary[]>;
       getSource: (id: number) => Promise<SourceRecord | null>;
       deleteSource: (payload: { id: number; deleteOriginal?: boolean }) => Promise<{ ok: boolean; error?: string }>;
-      getSourcePdfData: (id: number) => Promise<{ ok: boolean; data?: ArrayBuffer | Uint8Array; fileName?: string; error?: string }>;
+      getSourcePdfData: (id: number, begin: number, end: number, version?: string) => Promise<import("../types/folders").PdfChunk>;
       openSourceFile: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
     };
   }
@@ -323,6 +325,8 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
   const [moreOpen, setMoreOpen] = useState(false);
   const workspaceRequest = useRef(0);
   const [notes, setNotes] = useState<NoteSummary[]>([]);
+  const [renaming, setRenaming] = useState<NoteSummary>();
+  const [noteMenu, setNoteMenu] = useState<{ note: NoteSummary; x: number; y: number }>();
   const [sources, setSources] = useState<SourceSummary[]>([]);
   const [notesView, setNotesView] = useState<NotesView>("all");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
@@ -668,14 +672,25 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
     setStatus("Version restored");
   }
 
-  async function removeCurrentNote() {
-    if (!window.iNoteBook || activeNoteId === null) {
-      return;
+  async function removeNote(id: number) {
+    setNoteMenu(undefined);
+    if (!window.iNoteBook) return;
+    const note = notes.find(item => item.id === id);
+    const current = id === activeNoteId;
+    if (!current && !note) return;
+    const name = (current ? title : note?.title) || "Untitled";
+    const updated = note ? "\nLast updated: " + new Date(note.updatedAt).toLocaleString() : "";
+    const warning = current && isDirty ? "\nUnsaved changes will be lost." : "";
+    if (!window.confirm('Delete note "' + name + '"?' + updated + warning + "\n\nThis cannot be undone.")) return;
+    try {
+      const result = await window.iNoteBook.deleteNote(id);
+      if (!result.ok) throw new Error("Delete failed");
+      if (current) startNewNote("");
+      await refreshWorkspace();
+      setStatus("Deleted");
+    } catch (error) {
+      setStatus("Could not delete note. " + String(error));
     }
-    await window.iNoteBook.deleteNote(activeNoteId);
-    startNewNote("");
-    await refreshWorkspace();
-    setStatus("Deleted");
   }
 
   async function openSourceFileAt(filePath: string | null | undefined) {
@@ -720,7 +735,7 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
       return;
     }
     const confirmed = window.confirm(
-      `Delete "${source.title}" from this project and delete the original file?\n\nThis cannot be undone. File:\n${source.filePath}`
+      `Delete "${source.title}" from this project and move the original file to the Recycle Bin?\n\nFile:\n${source.filePath}`
     );
     if (!confirmed) {
       return;
@@ -735,7 +750,7 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
       startNewNote("");
     }
     await refreshWorkspace();
-    setStatus("Source and original file deleted");
+    setStatus("Source removed and original moved to the Recycle Bin");
   }
 
   async function exportCurrentNote() {
@@ -769,12 +784,12 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
   }, [activeProjectId, deferredSearch, notesView, sourceFilter]);
 
   useEffect(() => {
-    if (!isDirty || !isNoteActive || !activeProjectId || !title.trim()) return;
+    if (renaming?.id === activeNoteId || !isDirty || !isNoteActive || !activeProjectId || !title.trim()) return;
     const timer = setTimeout(() => {
       silentSave().catch((err) => console.error("[autosave] failed", err));
     }, 2000);
     return () => clearTimeout(timer);
-  }, [isDirty, content, title, tagsInput, isPinned, isFavorite, isNoteActive, activeProjectId]);
+  }, [isDirty, content, title, tagsInput, isPinned, isFavorite, isNoteActive, activeProjectId, renaming, activeNoteId]);
 
   useEffect(() => {
     if (!isSourceActive) {
@@ -810,6 +825,11 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
         return;
       }
 
+      if (isPdfSource && event.key.toLowerCase() === "f" && !event.shiftKey) {
+        event.preventDefault();
+        document.querySelector<HTMLInputElement>(".pdf-source-layout .pdf-find")?.select();
+        return;
+      }
       if (event.key.toLowerCase() === "s" && !event.shiftKey) {
         event.preventDefault();
         saveCurrentNote().catch((error) => {
@@ -834,7 +854,7 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigationOpen, activeNoteId, activeProjectId, content, isFavorite, isNoteActive, isPinned, linkedSourceId, sourcePath, sourceType, tagsInput, title]);
+  }, [isPdfSource, navigationOpen, activeNoteId, activeProjectId, content, isFavorite, isNoteActive, isPinned, linkedSourceId, sourcePath, sourceType, tagsInput, title]);
 
   const previewSelector = (isNoteActive || sourceProfile.kind === "md") && (
     <select aria-label="Preview format" value={mdViewMode === "html" ? "html" : markdownMode}
@@ -855,6 +875,16 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
 
   return (
     <div className={`app-shell theme-${themeName} ${focusMode ? "focus-mode" : ""} read-width-${readWidth}`}>
+      {renaming && <RenameDialog initial={renaming.id === activeNoteId ? title : renaming.title}
+        close={() => setRenaming(undefined)} save={async name => {
+          await window.iNoteBook!.renameNote(renaming.id, name);
+          if (renaming.id === activeNoteId) {
+            setTitle(name);
+            setNoteVersions(await window.iNoteBook!.listNoteVersions(renaming.id));
+          }
+          await refreshWorkspace();
+          setStatus("Note renamed");
+        }} />}
       <WorkspaceSidebar drawer={drawer} open={navigationOpen} onClose={() => setNavigationOpen(false)}>
         <button className="back-projects" onClick={() => { if (canLeaveEditor()) onBack(); }}>&larr; All projects</button>
         <h1>{project.title}</h1>
@@ -918,7 +948,11 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
             ) : (
               notes.map((note) => (
               <li key={note.id}>
-                <div className={`note-list-item ${activeKind === "note" && note.id === activeNoteId ? "active" : ""}`}>
+                <div className={`note-list-item ${activeKind === "note" && note.id === activeNoteId ? "active" : ""}`}
+                  onContextMenu={event => {
+                    event.preventDefault();
+                    setNoteMenu({ note, x: Math.min(event.clientX, innerWidth - 218), y: Math.min(event.clientY, innerHeight - 96) });
+                  }}>
                   <button className="note-title-button" onClick={() => { if (canLeaveEditor()) void loadNote(note.id); }}>
                     <span className="note-title-line">
                       {note.isPinned ? <span className="note-flag">📌</span> : null}
@@ -937,11 +971,30 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
                     </span>
                     {deferredSearch.trim() && note.snippet ? <small className="note-snippet">{note.snippet}</small> : null}
                   </button>
+                  <button className="note-delete" title="Delete note…" aria-label={"Delete note " + note.title}
+                    onClick={() => void removeNote(note.id)}>
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                      strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M2 4h12M6 4V2h4v2M3.5 4l.8 10h7.4l.8-10M6.5 7v4M9.5 7v4" />
+                    </svg>
+                  </button>
                 </div>
               </li>
               ))
             )}
           </ul>
+          {noteMenu && <div className="context-cover" onClick={event => { event.stopPropagation(); setNoteMenu(undefined); }}
+            onContextMenu={event => { event.preventDefault(); setNoteMenu(undefined); }}
+            onKeyDown={event => {
+              if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setNoteMenu(undefined); }
+            }}>
+            <div className="file-menu" role="menu" style={{ left: noteMenu.x, top: noteMenu.y }}>
+              <button role="menuitem" autoFocus onClick={() => { setRenaming(noteMenu.note); setNoteMenu(undefined); }}>Rename…</button>
+              <button className="danger" role="menuitem" onClick={() => void removeNote(noteMenu.note.id)}>
+                Delete note…
+              </button>
+            </div>
+          </div>}
         </section>
         )}
       </WorkspaceSidebar>
@@ -961,7 +1014,6 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
                 onClick={() => { if (mdViewMode === "edit" || mdViewMode === "split") togglePreview(); }}>Preview</button>
             </div>
           )}
-          {previewSelector}
           {isNoteActive && <button className={isDirty ? "primary-save-action" : ""} onClick={saveCurrentNote}>
             {isDirty ? "Save *" : "Save"}
           </button>}
@@ -1017,7 +1069,7 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
                 ))}
               </select>
               <button onClick={restoreSelectedVersion} disabled={selectedVersionId === null || activeNoteId === null}>Restore</button>
-              <button onClick={removeCurrentNote} disabled={activeNoteId === null}>Delete</button>
+              <button onClick={() => activeNoteId !== null && void removeNote(activeNoteId)} disabled={activeNoteId === null}>Delete</button>
             </>
           ) : null}
         </section>

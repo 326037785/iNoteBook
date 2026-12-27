@@ -8,19 +8,26 @@ iNoteBook opens a local workspace for projects, sources, and Markdown notes. Wor
 
 - Expand folders in place. File icons distinguish Markdown, text, HTML, PDF and images. Hover for the full path. Search filters expanded branches. Select the project title to create a note at the root, or expand a folder to create one there. Dot-prefixed entries, linked paths, node_modules and __pycache__ are skipped.
 - Open files and drafts stay in separate tabs until closed or you leave the project. Ctrl+Tab and Ctrl+Shift+Tab cycle through tabs. Ctrl+W or a middle click closes one. Closing the active tab returns to the most recently used one. A dot marks unsaved changes. Hover over a tab for the full path.
+- Ctrl+P finds files by path, including collapsed folders. Ctrl+Shift+F searches saved Markdown and TXT files. Ctrl+F searches the active text, including edits. Ctrl+O lists Markdown headings. Results show up to 100 matches. Alt+Left and Alt+Right revisit open tabs.
+- Right-click a file or tab to **Copy absolute path** or open a reference beside the active document. **More → Compare with** selects another open tab. Drag the divider to resize, double-click to reset, or use **Swap** to edit the reference. Closing the reference pane keeps the tab open.
+- Choose **Rename…** from a note's context menu to change its SQLite title. In folder projects, right-click a file or saved tab to rename it on disk. The extension stays the same. Existing links in other documents are unchanged.
+- Right-click a saved file in the tree or a tab, or use **More → Delete file…**. The confirmation shows its full path and warns about unsaved changes. Cancel keeps the file and edits. Confirming moves the file to the system trash and closes its tab and reference pane if open. This action only targets a single file.
 - **New note** (Ctrl+N) starts a Markdown draft in the current directory. Enter a filename or let the first heading or line supply it. Press Ctrl+S to write the file. Folder notes use explicit saves.
 - Edit UTF-8 Markdown and TXT in place. Preview PDF, HTML and common images. Markdown supports relative PNG, JPEG, WebP and GIF images within the project.
+- PDF previews load ranges on demand. Select embedded text or use **Find on page** with Enter and Shift+Enter for the next and previous match. Ctrl+F focuses the search box in the active PDF. Pages without a text layer require OCR for text search. Background folder PDFs release their viewer and retain the page and zoom until the tab closes.
 - The listing refreshes on focus. **More → Reload from disk** reads the current file again. If the file changed outside the app, **Save a copy** prepares a separate Markdown draft. Press Ctrl+S to save it.
 
 Existing **SQLite** cards retain Notes, Sources, search, versions and automatic saves. Use **All projects** to return from either workspace.
 
 ## Laptop layout
 
-Drag the sidebar edge to resize it. Double-click it to return to automatic sizing. Keyboard users can focus the separator, use the arrow keys, and press Enter to reset. At 960 CSS pixels or less, the navigation button opens a drawer. Narrow workspaces move the preview format to **More** and stack split panes when needed. On exit the app saves its window position, size and maximized state for the next launch.
+Drag the sidebar edge to resize it. Double-click it to return to automatic sizing. Keyboard users can focus the separator, use the arrow keys, and press Enter to reset. At 960 CSS pixels or less, the navigation button opens a drawer. Choose the preview format under **More**. Narrow workspaces stack split panes when needed. On exit the app saves its window position, size and maximized state for the next launch.
 
 ## Capture and preview
 
 - Choose **New note** and paste into the editor. Rich selections convert to editable Markdown, including headings, lists, tables, fenced code and KaTeX with embedded TeX. Use Ctrl+Shift+V for plain text. Save with Ctrl+S.
+- In a folder note, paste a screenshot or drop images into the editor. PNG, JPEG, WebP and GIF files are written immediately to the sibling `assets/` directory, even if you discard the draft. Ctrl+S saves the relative links. **More → Add source** appends a source link. Right-click a remote image in the Markdown preview to save a local copy when the site permits downloads and the URL occurs once in the source.
+- To save a pasted HTML document as a separate file, select **Use .html** or enter a filename ending in .html and press Ctrl+S. Existing HTML files open read-only.
 - Ctrl+Enter switches between editing and preview. Choose enhanced Markdown for math and Mermaid, GitHub Markdown for tables and tasks, or CommonMark. Split shows the Markdown source and preview together.
 - In SQLite projects, **Sources → Add Sources** imports UTF-8 .html and .htm files as snapshots in SQLite. Use **View source** to inspect markup. A pasted document beginning with an HTML doctype or html tag opens as HTML on Preview. Choose **HTML preview** manually for a fragment or a single fenced html block. In SQLite projects, export as HTML from this view to keep the page source.
 - All Markdown previews render sanitized inline HTML, including named anchors, bold text, line breaks and aligned images. Enhanced and GitHub modes expand emoji shortcodes. GitHub blob image links use a matching local repository directory first, then the raw image URL. Remote-only images need a working connection.
@@ -57,7 +64,7 @@ pnpm install
 pnpm run build:win
 ```
 
-Build output is written to `release/`. Run `pnpm run build:renderer` followed by `node scripts/check-layout.cjs` to check the responsive workspace in an isolated Electron profile.
+The Windows build produces only the portable executable in `release/`. Run `pnpm run build:renderer` followed by `node scripts/check-layout.cjs` to check the responsive workspace in an isolated Electron profile.
 
 Run `node --test scripts/check-folders.cjs` for filesystem checks with a temporary directory.
 
@@ -73,7 +80,7 @@ Run `node --test scripts/check-folders.cjs` for filesystem checks with a tempora
 
 The Electron user data directory holds `folders.json`, a list of absolute folder paths, and `inotebook.sqlite` for SQLite projects. Folder contents stay in place. Opening a folder creates no metadata inside it.
 
-Imported sources currently reference original files by path. Deleting a source from the app does not delete the original file unless the user explicitly confirms original-file deletion.
+Imported sources currently reference original files by path. Deleting a source from the app does not delete the original file unless the user explicitly confirms moving the original to the system trash.
 
 ## App Icon
 

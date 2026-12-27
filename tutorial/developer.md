@@ -21,7 +21,7 @@
 
 1. npm run build:win
 2. 或 pnpm run build:win
-3. 在 release/ 目录获取安装包或便携版。
+3. 在 release/ 目录获取便携版。
 
 ## 4. 关键实现说明
 

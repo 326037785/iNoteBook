@@ -10,6 +10,7 @@ const {
   listNotesByView,
   searchNotes,
   saveNote,
+  renameNote,
   deleteNote,
   getNote,
   listProjects,
@@ -361,40 +362,14 @@ async function removeSource(payload) {
 
   if (deleteOriginal) {
     try {
-      await fs.unlink(source.filePath);
+      if (!(await fs.lstat(source.filePath)).isFile()) throw new Error("Expected an original file");
+      await shell.trashItem(source.filePath);
     } catch (error) {
       return { ok: false, error: `Could not delete original file: ${error.message}` };
     }
   }
 
   return deleteSource(sourceId);
-}
-
-async function getSourcePdfData(sourceId) {
-  const id = Number(sourceId);
-  if (!Number.isFinite(id) || id <= 0) {
-    return { ok: false, error: "Invalid source id" };
-  }
-
-  const source = await getSource(id);
-  if (!source) {
-    return { ok: false, error: "Source not found" };
-  }
-  if (source.sourceType !== "pdf") {
-    return { ok: false, error: "Only PDF sources can be rendered as PDF" };
-  }
-
-  try {
-    const data = await fs.readFile(source.filePath);
-    const arrayBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
-    return {
-      ok: true,
-      fileName: path.basename(source.filePath),
-      data: arrayBuffer
-    };
-  } catch (error) {
-    return { ok: false, error: `Could not read PDF file: ${error.message}` };
-  }
 }
 
 function getOfflineUrl() {
@@ -483,7 +458,19 @@ function registerIpcHandlers() {
     list: folders.list,
     entries: folders.entries,
     forget: folders.forget,
+    search: folders.search,
+    asset: folders.asset,
     read: folders.read,
+    pdf: folders.pdf,
+    rename: folders.rename,
+    trash: (root, relative, dirty) => folders.trash(root, relative, async file => {
+      const result = await dialog.showMessageBox(mainWindow, {
+        type: "warning", title: "Delete file", message: "Move this file to the Recycle Bin?",
+        detail: file + (dirty ? "\n\nUnsaved changes in this tab will be discarded." : ""),
+        buttons: ["Cancel", "Move to Recycle Bin"], cancelId: 0, defaultId: 0, noLink: true
+      });
+      return result.response === 1;
+    }, file => shell.trashItem(file)),
     save: folders.save,
     async choose(title) {
       const create = title !== undefined;
@@ -512,6 +499,7 @@ function registerIpcHandlers() {
   ipcMain.handle("notes:search", async (_event, query, projectId) => searchNotes(query, projectId));
   ipcMain.handle("notes:get", async (_event, id) => getNote(id));
   ipcMain.handle("notes:save", async (_event, payload) => saveNote(payload));
+  ipcMain.handle("notes:rename", async (_event, id, title) => renameNote(id, title));
   ipcMain.handle("notes:delete", async (_event, id) => deleteNote(id));
   ipcMain.handle("notes:versions", async (_event, noteId) => listNoteVersions(noteId));
   ipcMain.handle("notes:restore-version", async (_event, noteId, versionId) => restoreNoteVersion(noteId, versionId));
@@ -525,7 +513,12 @@ function registerIpcHandlers() {
   ipcMain.handle("sources:search", async (_event, query, projectId, sourceType) => searchSources(query, projectId, sourceType));
   ipcMain.handle("sources:get", async (_event, id) => getSource(id));
   ipcMain.handle("sources:delete", async (_event, payload) => removeSource(payload ?? {}));
-  ipcMain.handle("sources:pdf-data", async (_event, id) => getSourcePdfData(id));
+  ipcMain.handle("sources:pdf-data", async (event, id, begin, end, version) => {
+    if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("Workspace required");
+    const source = await getSource(id);
+    if (source?.sourceType !== "pdf") throw new Error("PDF source not found");
+    return require("../storage/folders.cjs").pdfChunk(source.filePath, begin, end, version);
+  });
   ipcMain.handle("shell:open-path", async (_event, filePath) => {
     if (!filePath || typeof filePath !== "string") {
       return { ok: false, error: "Invalid path" };

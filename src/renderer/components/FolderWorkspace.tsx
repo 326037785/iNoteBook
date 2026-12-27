@@ -1,6 +1,8 @@
 import FolderContents, { TreeIcon } from "./FolderContents";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FolderApi } from "../../types/folders";
+import RenameDialog from "./RenameDialog";
+import QuickFind, { type FindMode } from "./QuickFind";
+import type { FolderApi, Hit } from "../../types/folders";
 import WorkspaceSidebar, { useDrawerLayout } from "./WorkspaceSidebar";
 import { FilePane, FileTabs, isDirty, tabName, type FileTab } from "./FileTabs";
 import type { MarkdownMode } from "./RichPreview";
@@ -25,6 +27,13 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
   const [status, setStatus] = useState("");
   const [tabs, setTabs] = useState<FileTab[]>([]);
   const [activeId, setActiveId] = useState(0);
+  const [find, setFind] = useState<FindMode>();
+  const [renaming, setRenaming] = useState<string>();
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string; id?: number; image?: { url: string; original: string } }>();
+  const [sideId, setSideId] = useState(0);
+  const [ratio, setRatio] = useState(50);
+  const [jump, setJump] = useState<{ hit: Hit; term: string; outline: boolean }>();
+  const history = useRef<{ back: number[]; forward: number[] }>({ back: [], forward: [] });
   const nextId = useRef(0);
   const recent = useRef<number[]>([]);
   const active = tabs.find(tab => tab.id === activeId);
@@ -82,8 +91,13 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     setQuery("");
   }
 
-  function select(tab: FileTab) {
+  function select(tab: FileTab, navigating = false) {
     if (busy) return;
+    if (tab.id !== activeId && activeId && !navigating) {
+      history.current.back = [...history.current.back.slice(-99), activeId];
+      history.current.forward = [];
+    }
+    if (tab.id === sideId) setSideId(activeId);
     recent.current = [tab.id, ...recent.current.filter(id => id !== tab.id)];
     setActiveId(tab.id);
     setDir(tab.path ? parent(tab.path) : tab.draftDir);
@@ -94,19 +108,39 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
 
   function close(tab: FileTab) {
     if (busy || (isDirty(tab) && !window.confirm("Discard changes to " + (tab.path || tabName(tab)) + "? Cancel to keep editing."))) return;
+    removeTab(tab);
+  }
+
+  async function trash(next: string) {
+    if (!next || busy) return;
+    const target = tabs.find(t => t.path === next);
+    setBusy(true);
+    try {
+      if (!await api.trash(root, next, !!target && isDirty(target))) return;
+      if (target) removeTab(target);
+      refresh();
+      setStatus("Moved to Recycle Bin · " + next);
+    } catch (err) { setStatus(message(err)); }
+    finally { setBusy(false); }
+  }
+
+  function removeTab(tab: FileTab) {
+    if (tab.id === sideId || tabs.length <= 2) setSideId(0);
     const remaining = tabs.filter(item => item.id !== tab.id);
     setTabs(remaining);
     recent.current = recent.current.filter(id => id !== tab.id);
     if (activeId !== tab.id) return;
-    const previous = remaining.find(item => item.id === recent.current[0]);
-    if (previous) select(previous);
+    const previous = recent.current.map(id => remaining.find(t => t.id === id && t.id !== sideId)).find(Boolean);
+    if (previous) select(previous, true);
+    else if (remaining.length) { select(remaining[0], true); setSideId(0); }
     else { setActiveId(0); setMore(false); setStatus(""); }
   }
 
-  function addTab(data: Omit<FileTab, "id">) {
+  function addTab(data: Omit<FileTab, "id">, beside = false) {
     const tab = { ...data, id: ++nextId.current };
     setTabs(current => [...current, tab]);
-    select(tab);
+    if (beside && activeId) { setSideId(tab.id); setNavigation(false); }
+    else select(tab);
   }
 
   function newNote(copy = false) {
@@ -119,15 +153,20 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     });
   }
 
-  async function open(next: string, reload = false) {
+  async function open(next: string, reload = false, beside = false) {
     if (busy) return;
     const existing = tabs.find(tab => tab.path === next);
-    if (existing && !reload) { select(existing); return; }
+    if (existing && !reload) {
+      if (beside && activeId && existing.id !== activeId) { setSideId(existing.id); setNavigation(false); }
+      else select(existing);
+      return;
+    }
     if (existing && isDirty(existing) && !window.confirm("Reload and discard changes to " + next + "?")) return;
     setBusy(true);
     setStatus("");
     try {
-      const loaded = await api.read(root, next);
+      const loaded: FileTab["file"] = /\.pdf$/i.test(next) ? { kind: "pdf" }
+        : /\.(png|jpg|jpeg|gif|webp)$/i.test(next) ? { kind: "image" } : await api.read(root, next);
       const data = { file: loaded, text: loaded.kind === "text" ? loaded.text : "" };
       if (existing) {
         update(existing.id, data);
@@ -136,10 +175,11 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
         addTab({
           ...data, path: next, draftDir: "", draftName: "", mode: "enhanced",
           view: /\.html?$/i.test(next) ? "html" : /\.txt$/i.test(next) ? "edit" : "preview"
-        });
+        }, beside);
       }
     } catch (err) {
       setNavigation(false);
+      setJump(undefined);
       setStatus(message(err));
     } finally { setBusy(false); }
   }
@@ -149,11 +189,11 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     if (path && !dirty) { setStatus("No unsaved changes"); return; }
     const name = draftName.trim() || suggestedTitle(text);
     if (!path && /[\\/]/.test(name)) { setStatus("Enter a filename without directory separators."); return; }
-    const next = path || join(draftDir, /\.md$/i.test(name) ? name : name + ".md");
+    const next = path || join(draftDir, /\.(md|html)$/i.test(name) ? name : name + ".md");
     setBusy(true);
     try {
       const revision = await api.save(root, next, text, path ? file.revision : null);
-      update(activeId, { path: next, file: { kind: "text", text, revision } });
+      update(activeId, { path: next, view: /\.html$/i.test(next) ? "html" : view, file: { kind: "text", text, revision } });
       setStatus("Saved");
       setQuery("");
       setDir(parent(next));
@@ -168,12 +208,134 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     } finally { setBusy(false); }
   }
 
+  // Native edits keep Chromium's undo stack, including actions from a preview.
+  function replaceSelection(el: HTMLTextAreaElement, start: number, end: number, value: string) {
+    const hidden = el.hidden;
+    el.hidden = false;
+    el.readOnly = false;
+    el.focus();
+    el.setSelectionRange(start, end);
+    if (!document.execCommand("insertText", false, value)) {
+      change(activeId, el.value.slice(0, start) + value + el.value.slice(end));
+    }
+    el.hidden = hidden;
+  }
+
+  async function insert(tab: FileTab, el: HTMLTextAreaElement, images: File[]) {
+    const start = el.selectionStart, end = el.selectionEnd;
+    const links: string[] = [];
+    setBusy(true);
+    let failure = "";
+    try {
+      for (const image of images) {
+        const src = await api.asset(root, tab.path ? parent(tab.path) : tab.draftDir, await image.arrayBuffer(), image.type);
+        links.push("![Image](" + src + ")");
+      }
+    } catch (err) { failure = message(err); }
+    setBusy(false);
+    refresh();
+    if (links.length) replaceSelection(el, start, end, links.join("\n"));
+    setStatus(failure || "Image saved to assets/");
+  }
+
+  async function localize(image: { url: string; original: string }) {
+    const editor = document.querySelector<HTMLTextAreaElement>("#pane-" + activeId + " textarea");
+    const at = text.indexOf(image.original);
+    if (!editor || at < 0 || text.lastIndexOf(image.original) !== at) {
+      setStatus("Image URL must occur exactly once in the source.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch(image.url, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw Error("Download failed");
+      const blob = await response.blob();
+      const src = await api.asset(root, parent(path) || draftDir, await blob.arrayBuffer(), blob.type);
+      replaceSelection(editor, at, at + image.original.length, src);
+      refresh();
+      setStatus("Image saved to assets/ · Ctrl+S to save the note");
+    } catch { setStatus("Could not save image. Check site permissions, format and folder access."); }
+    finally { setBusy(false); }
+  }
+
+  function context(event: React.MouseEvent, path: string, id?: number) {
+    event.preventDefault();
+    if (!busy) setMenu({ path, id, x: Math.min(event.clientX, innerWidth - 218), y: Math.min(event.clientY, innerHeight - 188) });
+  }
+
+  function navigate(direction: "back" | "forward") {
+    const list = history.current[direction];
+    while (list.length) {
+      const id = list.pop();
+      const target = tabs.find(t => t.id === id);
+      if (target && id !== activeId) {
+        history.current[direction === "back" ? "forward" : "back"].push(activeId);
+        select(target, true);
+        break;
+      }
+    }
+  }
+
+  function choose(hit: Hit, term: string) {
+    setFind(undefined);
+    if (hit.line) setJump({ hit, term, outline: find === "outline" });
+    if (hit.path && hit.path !== path) void open(hit.path);
+  }
+
+  useEffect(() => {
+    if (!jump || busy || !active || path !== jump.hit.path) return;
+    const panel = document.getElementById("pane-" + activeId);
+    if (jump.outline && view !== "edit") {
+      const heading = Array.from(panel?.querySelectorAll(".preview :is(h1,h2,h3,h4,h5,h6)") ?? [])
+        .find(h => h.textContent?.trim() === jump.hit.snippet?.replace(/^\s*#+\s*/, "").trim());
+      if (heading) { heading.scrollIntoView({ block: "start" }); setJump(undefined); return; }
+    }
+    if (view !== "edit" && view !== "split") { update(activeId, { view: "edit" }); return; }
+    const editor = panel?.querySelector("textarea");
+    if (!editor) return;
+    const lines = text.split("\n");
+    const n = Math.min(lines.length, jump.hit.line!) - 1;
+    const offset = n ? lines.slice(0, n).join("\n").length + 1 : 0;
+    const at = jump.outline ? 0 : lines[n].toLowerCase().indexOf(jump.term.toLowerCase());
+    const start = offset + Math.max(0, at);
+    editor.focus();
+    editor.setSelectionRange(start, start + (jump.outline || at < 0 ? lines[n].length : jump.term.length));
+    const before = editor.value.slice(0, start);
+    const mirror = editor.cloneNode() as HTMLTextAreaElement;
+    mirror.style.cssText = "position:absolute;visibility:hidden;height:0;width:" + editor.offsetWidth + "px";
+    mirror.value = before + "|";
+    editor.after(mirror);
+    editor.scrollTop = mirror.scrollHeight - editor.clientHeight / 2;
+    mirror.remove();
+    setJump(undefined);
+  }, [jump, active, activeId, busy, path, text, view, update]);
+
   function preview() {
     setView(/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text) ? "html" : "preview");
   }
 
   useEffect(() => {
     function key(event: KeyboardEvent) {
+      if (event.isComposing || busy) return;
+      if (event.key === "Escape") setMenu(undefined);
+      if (event.altKey && !find && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+        event.preventDefault();
+        navigate(event.key === "ArrowLeft" ? "back" : "forward");
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (!find && key === "f" && !event.shiftKey && file?.kind === "pdf") {
+          event.preventDefault();
+          document.querySelector<HTMLInputElement>("#pane-" + activeId + " .pdf-find")?.select();
+          return;
+        }
+        const mode = key === "p" ? "files" : key === "f" ? (event.shiftKey ? "project" : "find") : key === "o" ? "outline" : undefined;
+        if (mode && (mode === "files" || mode === "project" || file?.kind === "text")) {
+          event.preventDefault(); setNavigation(false); setMenu(undefined); setFind(mode); return;
+        }
+      }
+      if (find) return;
       if (event.key === "Escape") { setNavigation(false); setMore(false); }
       if (navigation || !(event.ctrlKey || event.metaKey)) return;
       if (event.key.toLowerCase() === "w" && active) {
@@ -205,6 +367,12 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
         <button className="back-projects" onClick={() => { if (canLeave()) onBack(); }}>&larr; All projects</button>
         <div className="tree-heading">
           <button className="tree-root" title={root} onClick={() => setDir("")}>{title}</button>
+          <button aria-label="Search project" title="Files (Ctrl+P) · Project text (Ctrl+Shift+F)"
+            disabled={busy} onClick={() => { setNavigation(false); setFind("files"); }}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <circle cx="6.5" cy="6.5" r="5"/><path d="M10 10l4.5 4.5"/>
+            </svg>
+          </button>
           <button className="new-note-btn" aria-label="New note" title={"New note in " + (dir || title)}
             disabled={busy} onClick={() => newNote()}><TreeIcon type="new" /></button>
           <button aria-label="Refresh" title="Refresh" onClick={refresh}><TreeIcon type="refresh" /></button>
@@ -214,14 +382,14 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
           onChange={event => { setQuery(event.target.value); if (tree.current) tree.current.scrollTop = 0; }} />
         <div className="folder-contents" ref={tree}>
           <FolderContents api={api} root={root} dir="" expanded={expanded} refresh={revision} query={query}
-            selected={path} currentDir={dir} busy={busy} toggle={toggle} open={open} />
+            selected={path} currentDir={dir} busy={busy} toggle={toggle} open={open} menu={context} />
           {query.trim() && <p className="sidebar-empty tree-no-match">No matching files</p>}
         </div>
       </WorkspaceSidebar>
       <main className="workspace">
         <header className="toolbar main-bar">
           {drawer && <button aria-label="Open navigation" onClick={() => setNavigation(true)}>&#9776;</button>}
-          {tabs.length ? <FileTabs tabs={tabs} activeId={activeId} root={root} busy={busy} select={select} close={close} />
+          {tabs.length ? <FileTabs tabs={tabs} activeId={activeId} root={root} busy={busy} select={select} close={close} menu={(e, tab) => context(e, tab.path, tab.id)} />
             : <strong className="folder-title" title={root}>{title}</strong>}
           {editable && <>
             <div className="view-modes">
@@ -237,6 +405,8 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
           <label htmlFor="draft-filename">Filename</label>
           <input id="draft-filename" className="title-input" value={draftName} disabled={busy}
             placeholder={suggestedTitle(text) + ".md"} onChange={event => update(activeId, { draftName: event.target.value })} />
+          {/^\s*(?:<!doctype\s+html\b|<html\b)/i.test(text) && !/\.html$/i.test(draftName) &&
+            <button disabled={busy} onClick={() => update(activeId, { draftName: (draftName || suggestedTitle(text.match(/<title>(.*?)<\/title>/i)?.[1] || "Document")).replace(/\.md$/i, "") + ".html" })}>Use .html</button>}
         </div>}
         {more && <section className="toolbar options-bar">
           {editable && <select aria-label="Render as" value={view === "html" ? "html" : mode} onChange={event => {
@@ -248,14 +418,58 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
             <option value="commonmark">CommonMark</option>
             <option value="html">HTML preview</option>
           </select>}
+          {editable && view !== "html" && <form onSubmit={event => {
+            event.preventDefault();
+            const input = event.currentTarget.querySelector("input")!;
+            if (!URL.canParse(input.value)) { setStatus("Enter a valid URL"); return; }
+            const source = new URL(input.value);
+            if (!["https:", "http:"].includes(source.protocol)) { setStatus("Use an HTTP or HTTPS link"); return; }
+            const editor = document.querySelector<HTMLTextAreaElement>("#pane-" + activeId + " textarea")!;
+            const link = (text ? "\n\n" : "") + "[Source](<" + source.href + ">)";
+            replaceSelection(editor, text.length, text.length, link);
+            input.value = "";
+          }}>
+            <input required type="url" aria-label="Source URL" placeholder="https://…" disabled={busy} />
+            <button disabled={busy}>Add source</button>
+          </form>}
+          {tabs.length > 1 && <select aria-label="Compare with" disabled={busy} value={sideId} onChange={e => setSideId(Number(e.target.value))}>
+            <option value={0}>Compare with…</option>
+            {tabs.filter(t => t.id !== activeId).map(t => <option key={t.id} value={t.id}>{t.path || tabName(t)}</option>)}
+          </select>}
           {path && <button disabled={busy} onClick={() => void open(path, true)}>Reload from disk</button>}
+          {path && <button className="danger" disabled={busy} onClick={() => void trash(path)}>Delete file…</button>}
           {path && editable && <button disabled={busy} onClick={() => newNote(true)}>Save a copy</button>}
           {path && /\.html?$/i.test(path) && <button onClick={() => setView(view === "html" ? "edit" : "html")}>
             {view === "html" ? "View source" : "HTML preview"}
           </button>}
         </section>}
-        {tabs.map(tab => <FilePane key={tab.id} tab={tab} root={root} active={tab.id === activeId}
-          busy={busy && activeId === tab.id} change={change} />)}
+        {file && <div onContextMenu={event => {
+          const img = event.target;
+          if (!busy && editable && img instanceof HTMLImageElement && img.closest(".preview") &&
+              !img.closest(".reference") && img.dataset.originalSrc && /^https?:\/\//i.test(img.src)) {
+            event.preventDefault();
+            setMenu({ x: Math.min(event.clientX, innerWidth - 218), y: Math.min(event.clientY, innerHeight - 60),
+              path, image: { url: img.src, original: img.dataset.originalSrc } });
+          }
+        }} className={"document-deck" + (sideId ? " comparing" : "")}
+          style={sideId ? { gridTemplateColumns: "minmax(0," + ratio + "fr) 7px minmax(0," + (100 - ratio) + "fr)" } : undefined}>
+          {tabs.map(tab => <FilePane key={tab.id} tab={tab} root={root} active={tab.id === activeId}
+            busy={busy} change={change} side={sideId === tab.id} insert={insert}
+            swap={() => select(tab)} dismiss={() => setSideId(0)} />)}
+          {!!sideId && <div className="compare-handle" role="separator" aria-label="Resize comparison" tabIndex={0}
+            aria-orientation="vertical" aria-valuenow={Math.round(ratio)} aria-valuemin={20} aria-valuemax={80}
+            onPointerDown={e => { if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId); }}
+            onPointerMove={e => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId) || !(e.buttons & 1)) return;
+              const rect = e.currentTarget.parentElement!.getBoundingClientRect();
+              setRatio(Math.max(20, Math.min(80, (e.clientX - rect.left) * 100 / rect.width)));
+            }}
+            onKeyDown={e => {
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight")
+                setRatio(Math.max(20, Math.min(80, ratio + (e.key === "ArrowLeft" ? -5 : 5))));
+            }}
+            onDoubleClick={() => setRatio(50)} />}
+        </div>}
         {!file && <section className="panes folder-empty">
           <h2>{title}</h2>
           <p>Open a document or create a Markdown note in this folder.</p>
@@ -266,6 +480,46 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
           <span>{dirty ? "Unsaved · Ctrl+S" : editable ? "UTF-8" : file ? "Read only" : ""}</span>
         </footer>
       </main>
+      {renaming && <RenameDialog file initial={renaming.split("/").pop()!} close={() => setRenaming(undefined)}
+        save={async name => {
+          const target = tabs.find(tab => tab.path === renaming);
+          if (tabs.some(tab => tab !== target && tab.path === join(parent(renaming), name))) {
+            throw new Error("That file is already open.");
+          }
+          setBusy(true);
+          try {
+            const next = await api.rename(root, renaming, name);
+            if (target) update(target.id, { path: next });
+            setQuery("");
+            refresh();
+            setStatus("Renamed · " + next);
+          } finally { setBusy(false); }
+        }} />}
+      {find && <QuickFind key={find} mode={find} switchMode={setFind} api={api} root={root} active={active}
+        close={() => setFind(undefined)} choose={choose} />}
+      {menu && <div className="context-cover" onClick={() => setMenu(undefined)}
+        onContextMenu={e => { e.preventDefault(); setMenu(undefined); }}>
+        <div className="file-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
+          {menu.image ? <button role="menuitem" autoFocus onClick={() => void localize(menu.image!)}>Save image locally</button> : <>
+          <button role="menuitem" autoFocus disabled={!menu.path} onClick={() => {
+            const absolute = root.replace(/[\\/]$/, "") + "\\" + menu.path.replace(/\//g, "\\");
+            void navigator.clipboard.writeText(absolute).then(() => setStatus("Path copied"), () => setStatus("Could not copy path"));
+          }}>Copy absolute path</button>
+          {active && (menu.id ? menu.id !== activeId : menu.path !== path) &&
+            <button role="menuitem" onClick={() => {
+              if (menu.id) setSideId(menu.id);
+              else void open(menu.path, false, true);
+            }}>Open to the side</button>}
+          {active && tabs.length > 1 && (menu.id === activeId || (!menu.id && menu.path === path)) &&
+            <button role="menuitem" onClick={() => {
+              const other = tabs.find(t => t.id === sideId) ?? tabs.find(t => t.id === recent.current[1]) ?? tabs.find(t => t.id !== activeId)!;
+              select(other); setSideId(activeId);
+            }}>Move to the side</button>}
+          {menu.path && <button role="menuitem" onClick={() => setRenaming(menu.path)}>Rename…</button>}
+          {menu.path && <button className="danger" role="menuitem" onClick={() => void trash(menu.path)}>Delete file…</button>}
+          </>}
+        </div>
+      </div>}
     </div>
   );
 }
