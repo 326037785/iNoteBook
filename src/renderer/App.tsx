@@ -1,3 +1,4 @@
+import WorkspaceSidebar, { useDrawerLayout } from "./components/WorkspaceSidebar";
 import ProjectHome from "./components/ProjectHome";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import PdfSourceViewer from "./components/PdfSourceViewer";
@@ -298,6 +299,9 @@ type WorkspaceProps = {
 function ProjectWorkspace({ project, themeName, setThemeName, onBack }: WorkspaceProps) {
   const activeProjectId = project.id;
   const [tab, setTab] = useState<"notes" | "sources">("notes");
+  const drawer = useDrawerLayout();
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  useEffect(() => { if (!drawer) setNavigationOpen(false); }, [drawer]);
   const [moreOpen, setMoreOpen] = useState(false);
   const workspaceRequest = useRef(0);
   const [notes, setNotes] = useState<NoteSummary[]>([]);
@@ -383,6 +387,7 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
   }
 
   function startNewNote(seed = "") {
+    setNavigationOpen(false);
     setActiveKind("draft-note");
     setActiveNoteId(null);
     setActiveSourceId(null);
@@ -412,6 +417,7 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
       return;
     }
 
+    setNavigationOpen(false);
     setActiveKind("note");
     setIsDirty(false);
     setActiveNoteId(note.id);
@@ -443,6 +449,7 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
     }
 
     setIsDirty(false);
+    setNavigationOpen(false);
     setActiveKind("source");
     setActiveSourceId(source.id);
     setActiveNoteId(null);
@@ -776,7 +783,11 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!activeProjectId) return;
-      if (event.key === "Escape") { setMoreOpen(false); setFocusMode(false); }
+      if (event.key === "Escape") {
+        if (navigationOpen) setNavigationOpen(false);
+        else { setMoreOpen(false); setImportPanelOpen(false); setFocusMode(false); }
+        return;
+      }
       if (!(event.ctrlKey || event.metaKey)) {
         return;
       }
@@ -805,11 +816,28 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeNoteId, activeProjectId, content, isFavorite, isNoteActive, isPinned, linkedSourceId, sourcePath, sourceType, tagsInput, title]);
+  }, [navigationOpen, activeNoteId, activeProjectId, content, isFavorite, isNoteActive, isPinned, linkedSourceId, sourcePath, sourceType, tagsInput, title]);
+
+  const previewSelector = (isNoteActive || sourceProfile.kind === "md") && (
+    <select aria-label="Preview format" value={mdViewMode === "html" ? "html" : markdownMode}
+      onChange={(event) => {
+        const mode = event.target.value;
+        if (mode === "html") setMdViewMode("html");
+        else {
+          setMarkdownMode(mode as MarkdownMode);
+          if (mdViewMode !== "split") setMdViewMode("render");
+        }
+      }}>
+      <option value="enhanced">MD + Math + Mermaid</option>
+      <option value="gfm">GitHub Markdown</option>
+      <option value="commonmark">CommonMark</option>
+      {isNoteActive && <option value="html">HTML preview</option>}
+    </select>
+  );
 
   return (
     <div className={`app-shell theme-${themeName} ${focusMode ? "focus-mode" : ""} read-width-${readWidth}`}>
-      <aside className="sidebar">
+      <WorkspaceSidebar drawer={drawer} open={navigationOpen} onClose={() => setNavigationOpen(false)}>
         <button className="back-projects" onClick={() => { if (canLeaveEditor()) onBack(); }}>&larr; All projects</button>
         <h1>{project.title}</h1>
         <input type="search" className="sidebar-search" value={searchInput}
@@ -898,10 +926,13 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
           </ul>
         </section>
         )}
-      </aside>
+      </WorkspaceSidebar>
 
       <main className="workspace">
         <header className="toolbar main-bar">
+          {drawer && !focusMode && (
+            <button aria-label="Open navigation" aria-expanded={navigationOpen} onClick={() => setNavigationOpen(true)}>&#9776;</button>
+          )}
           <input ref={titleInputRef} className="title-input" aria-label="Title" value={title} readOnly={isSourceActive}
             onChange={event => { setTitle(event.target.value); setIsDirty(true); }} placeholder="Title" />
           {isNoteActive && (
@@ -912,30 +943,16 @@ function ProjectWorkspace({ project, themeName, setThemeName, onBack }: Workspac
                 onClick={() => { if (mdViewMode === "edit" || mdViewMode === "split") togglePreview(); }}>Preview</button>
             </div>
           )}
-          {(isNoteActive || sourceProfile.kind === "md") && (
-            <select aria-label="Preview format" value={mdViewMode === "html" ? "html" : markdownMode}
-                onChange={(event) => {
-                  const mode = event.target.value;
-                  if (mode === "html") setMdViewMode("html");
-                  else {
-                    setMarkdownMode(mode as MarkdownMode);
-                    if (mdViewMode !== "split") setMdViewMode("render");
-                  }
-                }}>
-                <option value="enhanced">MD + Math + Mermaid</option>
-                <option value="gfm">GitHub Markdown</option>
-                <option value="commonmark">CommonMark</option>
-                {isNoteActive && <option value="html">HTML preview</option>}
-              </select>
-          )}
+          {previewSelector}
           {isNoteActive && <button className={isDirty ? "primary-save-action" : ""} onClick={saveCurrentNote}>
             {isDirty ? "Save *" : "Save"}
           </button>}
-          <button onClick={() => setFocusMode(!focusMode)}>{focusMode ? "Exit Focus" : "Focus"}</button>
+          <button onClick={() => { setMoreOpen(false); setImportPanelOpen(false); setFocusMode(!focusMode); }}>{focusMode ? "Exit Focus" : "Focus"}</button>
           <button aria-expanded={moreOpen} onClick={() => setMoreOpen(!moreOpen)}>More</button>
         </header>
         {moreOpen && (
         <section className="toolbar options-bar">
+          {previewSelector}
           <button onClick={() => setImportPanelOpen(!importPanelOpen)}>Import History</button>
           <select aria-label="Theme" value={themeName} onChange={(event) => setThemeName(event.target.value as ThemeName)}>
             <option value="paper">Theme: Paper</option>

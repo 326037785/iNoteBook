@@ -6,6 +6,10 @@ iNoteBook opens a local workspace for projects, sources, and Markdown notes. Wor
 
 The home page lists projects by recent activity with note and source counts. Create a project or open a card. Use **All projects** to return. Within a project, **Notes** and **Sources** share one search field. **More** contains theme, reading width, export, tags and version history. Import history covers all projects.
 
+## Laptop layout
+
+Drag the sidebar edge to resize it. Double-click it to return to automatic sizing. Keyboard users can focus the separator, use the arrow keys, and press Enter to reset. At 960 CSS pixels or less, the navigation button opens a drawer. Narrow workspaces move the preview format to **More** and stack split panes when needed. On exit the app saves its window position, size and maximized state for the next launch.
+
 ## Capture and preview
 
 - Choose **New note** and paste into the editor. Rich selections convert to editable Markdown, including headings, lists, tables, fenced code and KaTeX with embedded TeX. Use Ctrl+Shift+V for plain text. Save with Ctrl+S.
@@ -44,7 +48,7 @@ pnpm install
 pnpm run build:win
 ```
 
-Build output is written to `release/`.
+Build output is written to `release/`. Run `pnpm run build:renderer` followed by `node scripts/check-layout.cjs` to check the responsive workspace in an isolated Electron profile.
 
 ## Offline Workspace Model
 

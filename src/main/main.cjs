@@ -1,3 +1,4 @@
+const { windowLayout, rememberLayout } = require("./window-layout.cjs");
 const { app, BrowserWindow, ipcMain, session, Menu, shell, dialog } = require("electron");
 const { pathToFileURL } = require("node:url");
 const fs = require("node:fs/promises");
@@ -409,11 +410,9 @@ async function createWindow() {
   await initializeDatabase(app.getPath("userData"));
   const iconPath = path.join(app.getAppPath(), "assets", "icon.ico");
 
+  const layout = windowLayout();
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 1100,
-    minHeight: 700,
+    ...layout.bounds,
     backgroundColor: "#10161f",
     icon: iconPath,
     webPreferences: {
@@ -424,6 +423,11 @@ async function createWindow() {
     }
   });
 
+  // Windows can round the initial frame size at fractional display scales.
+  const { x, y, width, height } = layout.bounds;
+  mainWindow.setBounds({ x, y, width, height });
+  rememberLayout(mainWindow);
+  if (layout.maximized) mainWindow.maximize();
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
