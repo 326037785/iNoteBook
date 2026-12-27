@@ -1,6 +1,6 @@
-import FolderContents from "./FolderContents";
+import FolderContents, { TreeIcon } from "./FolderContents";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FolderApi, FolderEntry, FolderFile } from "../../types/folders";
+import type { FolderApi, FolderFile } from "../../types/folders";
 import { pasteMarkdown } from "../markdown";
 import WorkspaceSidebar, { useDrawerLayout } from "./WorkspaceSidebar";
 import HtmlPreview, { htmlDocument } from "./HtmlPreview";
@@ -22,7 +22,8 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
   const drawer = useDrawerLayout();
   const [navigation, setNavigation] = useState(false);
   const [dir, setDir] = useState("");
-  const [entries, setEntries] = useState<FolderEntry[]>([]);
+  const [expanded, setExpanded] = useState(new Set<string>());
+  const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState("");
   const [path, setPath] = useState("");
   const [file, setFile] = useState<FolderFile | null>(null);
@@ -34,27 +35,17 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(false);
-  const listing = useRef(0);
+  const tree = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const title = root.split(/[\\/]/).pop() || root;
   const editable = file?.kind === "text" && !/\.html?$/i.test(path);
   const dirty = file?.kind === "text" && (text !== file.text || (!path && !!draftName));
   const canLeave = () => !busy && (!dirty || window.confirm("Discard unsaved changes? Cancel to keep editing."));
 
-  const refresh = useCallback(async () => {
-    const id = ++listing.current;
-    try {
-      const next = await api.entries(root, dir);
-      if (listing.current === id) setEntries(next);
-    } catch (err) {
-      if (listing.current === id) { setEntries([]); setStatus(message(err)); }
-    }
-  }, [api, root, dir]);
-
+  const refresh = useCallback(() => setRevision(value => value + 1), []);
   useEffect(() => {
-    void refresh();
     window.addEventListener("focus", refresh);
-    return () => { window.removeEventListener("focus", refresh); listing.current++; };
+    return () => window.removeEventListener("focus", refresh);
   }, [refresh]);
   useEffect(() => { if (!drawer) setNavigation(false); }, [drawer]);
   useEffect(() => {
@@ -65,11 +56,23 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [busy, dirty]);
 
-  function browse(next: string) {
-    setEntries([]);
-    setStatus("");
+  function toggle(next: string) {
+    const folders = new Set(expanded);
+    if (folders.has(next)) {
+      folders.delete(next);
+      setDir(parent(next));
+    } else {
+      folders.add(next);
+      setDir(next);
+    }
+    setExpanded(folders);
     setQuery("");
-    setDir(next);
+  }
+
+  function collapseAll() {
+    setExpanded(new Set());
+    setDir("");
+    setQuery("");
   }
 
   function newNote(copy = false) {
@@ -93,6 +96,7 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     try {
       const loaded = await api.read(root, next);
       setFile(loaded);
+      setDir(parent(next));
       setPath(next);
       setText(loaded.kind === "text" ? loaded.text : "");
       setView(/\.html?$/i.test(next) ? "html" : /\.txt$/i.test(next) ? "edit" : "preview");
@@ -117,8 +121,13 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
       setFile({ kind: "text", text, revision });
       setStatus("Saved");
       setQuery("");
-      if (parent(next) !== dir) browse(parent(next));
-      else await refresh();
+      setDir(parent(next));
+      if (!path) {
+        const folders = new Set(expanded);
+        for (let folder = parent(next); folder; folder = parent(folder)) folders.add(folder);
+        setExpanded(folders);
+      }
+      refresh();
     } catch (err) {
       setStatus(String(err).includes("EEXIST") ? "Name already exists. Choose another filename." : message(err));
     } finally { setBusy(false); }
@@ -148,17 +157,20 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     <div className={"app-shell theme-" + theme}>
       <WorkspaceSidebar drawer={drawer} open={navigation} onClose={() => setNavigation(false)}>
         <button className="back-projects" onClick={() => { if (canLeave()) onBack(); }}>&larr; All projects</button>
-        <h1 title={root}>{title}</h1>
-        <button className="new-note-btn" disabled={busy} onClick={() => newNote()}>+ New note</button>
-        <div className="folder-location">
-          {dir && <button onClick={() => browse(parent(dir))} aria-label="Parent folder">&uarr;</button>}
-          <span title={dir || root}>{dir.split("/").pop() || "Files"}</span>
-          <button aria-label="Refresh" onClick={() => void refresh()}>&#8635;</button>
+        <div className="tree-heading">
+          <button className="tree-root" title={root} onClick={() => setDir("")}>{title}</button>
+          <button className="new-note-btn" aria-label="New note" title={"New note in " + (dir || title)}
+            disabled={busy} onClick={() => newNote()}><TreeIcon type="new" /></button>
+          <button aria-label="Refresh" title="Refresh" onClick={refresh}><TreeIcon type="refresh" /></button>
+          <button aria-label="Collapse all" title="Collapse all" onClick={collapseAll}><TreeIcon type="collapse" /></button>
         </div>
-        <input type="search" className="sidebar-search" placeholder="Filter this folder" value={query}
-          onChange={event => setQuery(event.target.value)} />
-        <FolderContents key={dir} api={api} root={root} dir={dir} entries={entries} query={query}
-          selected={path} busy={busy} browse={browse} open={open} />
+        <input type="search" className="sidebar-search" placeholder="Filter visible files" value={query}
+          onChange={event => { setQuery(event.target.value); if (tree.current) tree.current.scrollTop = 0; }} />
+        <div className="folder-contents" ref={tree}>
+          <FolderContents api={api} root={root} dir="" expanded={expanded} refresh={revision} query={query}
+            selected={path} currentDir={dir} busy={busy} toggle={toggle} open={open} />
+          {query.trim() && <p className="sidebar-empty tree-no-match">No matching files</p>}
+        </div>
       </WorkspaceSidebar>
       <main className="workspace">
         <header className="toolbar main-bar">

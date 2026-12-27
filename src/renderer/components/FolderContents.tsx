@@ -1,86 +1,88 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FolderApi, FolderEntry } from "../../types/folders";
 
 type Props = {
   api: FolderApi;
   root: string;
   dir: string;
-  entries: FolderEntry[];
+  expanded: Set<string>;
+  refresh: number;
   query: string;
   selected: string;
+  currentDir: string;
   busy: boolean;
-  browse: (dir: string) => void;
+  toggle: (dir: string) => void;
   open: (path: string) => void;
 };
 
-function Thumbnail({ api, root, path }: Pick<Props, "api" | "root"> & { path: string }) {
-  const frame = useRef<HTMLSpanElement>(null);
-  const [url, setUrl] = useState("");
+const icons = {
+  image: <><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><circle cx="5" cy="6" r="1" /><path d="m2 12 3.5-3 2 2 3-4 4 5" /></>,
+  markdown: <><rect x="1" y="3" width="14" height="10" rx="1" /><path d="M3.5 10V6l2 2.5L7.5 6v4M11.5 6v4m-1.5-1.5 1.5 1.5L13 8.5" /></>,
+  pdf: <><path d="M3 1.5h6l4 4v9H3zM9 2v4h4" /><path d="M5 12c3-3 3-8 2-6s2 6 4 5-6-2-6 1Z" /></>,
+  html: <path d="m5 4-4 4 4 4m6-8 4 4-4 4M9.5 2l-3 12" />,
+  text: <path d="M3 1.5h7l3 3v10H3zM5.5 6h5m-5 2.5h5m-5 2.5h3" />,
+  arrow: <path d="m6 3 5 5-5 5" />,
+  new: <path d="M8 14.5H2.5v-13H9L13 5v2M9 2v4h4M12 9v6m-3-3h6" />,
+  refresh: <path d="M14 2v5H9m5 0a6 6 0 1 0-.8 4" />,
+  collapse: <path d="M5 2h9v9M2 5h9v9H2zM4.5 9.5h4" />
+};
 
-  useEffect(() => {
-    const element = frame.current;
-    if (!element) return;
-    let request = 0;
-    const observer = new IntersectionObserver(([entry]) => {
-      const id = ++request;
-      if (!entry.isIntersecting) {
-        setUrl("");
-        return;
-      }
-      api.read(root, path).then(file => {
-        if (id === request && file.kind === "image") setUrl(file.url);
-      }).catch(error => console.warn("[thumbnail]", path, error));
-    }, { root: element.closest(".folder-contents"), rootMargin: "100px 0px" });
-    observer.observe(element);
-    return () => { request++; observer.disconnect(); };
-  }, [api, root, path]);
-
-  return <span className="thumbnail" ref={frame} aria-hidden="true">
-    {url ? <img src={url} alt="" decoding="async" /> : path.split(".").pop()?.toUpperCase()}
-  </span>;
+export function TreeIcon({ type }: { type: keyof typeof icons }) {
+  return <svg className={"tree-icon icon-" + type} viewBox="0 0 16 16" width="16" height="16"
+    fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"
+    aria-hidden="true">{icons[type]}</svg>;
 }
 
-const isImage = (entry: FolderEntry) => !entry.directory && /\.(png|jpe?g|gif|webp)$/i.test(entry.name);
+function iconFor(entry: FolderEntry) {
+  if (entry.directory) return "arrow";
+  if (/\.(md|markdown)$/i.test(entry.name)) return "markdown";
+  if (/\.html?$/i.test(entry.name)) return "html";
+  if (/\.pdf$/i.test(entry.name)) return "pdf";
+  if (/\.(png|jpe?g|gif|webp)$/i.test(entry.name)) return "image";
+  return "text";
+}
 
-export default function FolderContents({ api, root, dir, entries, query, selected, busy, browse, open }: Props) {
-  const [expanded, setExpanded] = useState<boolean | null>(null);
-  const [grid, setGrid] = useState(true);
-  const scroll = useRef<HTMLDivElement>(null);
-  const filter = query.trim().toLowerCase();
-  const visible = entries.filter(entry => entry.name.toLowerCase().includes(filter));
-  const documents = visible.filter(entry => !isImage(entry));
-  const images = visible.filter(isImage);
-  const showImages = expanded ?? (!documents.length || !!filter);
+export default function FolderContents(props: Props) {
+  const { api, root, dir, expanded, refresh, query, selected, busy, toggle, open } = props;
+  const [entries, setEntries] = useState<FolderEntry[] | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    setExpanded(null);
-    if (scroll.current) scroll.current.scrollTop = 0;
-  }, [filter]);
+    let active = true;
+    api.entries(root, dir).then(next => {
+      if (active) { setEntries(next); setError(""); }
+    }).catch(err => {
+      if (active) setError(String(err));
+    });
+    return () => { active = false; };
+  }, [api, root, dir, refresh]);
 
-  function item(entry: FolderEntry, thumbnail = false) {
-    const next = dir ? dir + "/" + entry.name : entry.name;
-    return <li key={next}>
-      <button disabled={busy} title={entry.name} aria-current={selected === next ? "page" : undefined}
-        onClick={() => entry.directory ? browse(next) : open(next)}>
-        {thumbnail && <Thumbnail api={api} root={root} path={next} />}
-        <span>{entry.directory ? "▸ " + entry.name + "/" : entry.name}</span>
-      </button>
-    </li>;
-  }
+  if (error) return <p className="sidebar-empty" title={error}>Cannot open folder</p>;
+  if (!entries) return null;
+  if (!entries.length) return <p className="sidebar-empty">Empty folder</p>;
 
-  return <div className="folder-contents" ref={scroll}>
-    {documents.length > 0 && <ul className="folder-list">{documents.map(entry => item(entry))}</ul>}
-    {images.length > 0 && <>
-      <div className="image-group">
-        <button aria-expanded={showImages} onClick={() => setExpanded(!showImages)}>
-          {showImages ? "▾" : "▸"} Images ({images.length})
-        </button>
-        {showImages && <button onClick={() => setGrid(!grid)}>{grid ? "List" : "Grid"}</button>}
-      </div>
-      {showImages && <ul className={grid ? "folder-list image-grid" : "folder-list"}>
-        {images.map(entry => item(entry, grid))}
-      </ul>}
-    </>}
-    {!visible.length && <p className="sidebar-empty">No matching documents.</p>}
-  </div>;
+  const level = dir ? dir.split("/").length : 0;
+  const filter = query.trim().toLowerCase();
+  return (
+    <ul className="file-tree">
+      {entries.map(entry => {
+        const next = dir ? dir + "/" + entry.name : entry.name;
+        const isOpen = entry.directory && expanded.has(next);
+        return (
+          <li key={next} className={entry.name.toLowerCase().includes(filter) ? "tree-match" : undefined}>
+            <button disabled={busy} title={root + "\\" + next.split("/").join( "\\")}
+              style={isOpen && level < 4 ? { position: "sticky", top: level * 23, zIndex: 4 - level } : undefined}
+              data-current-folder={entry.directory && props.currentDir === next || undefined}
+              aria-expanded={entry.directory ? isOpen : undefined}
+              aria-current={selected === next ? "page" : undefined}
+              onClick={() => entry.directory ? toggle(next) : open(next)}>
+              <TreeIcon type={iconFor(entry)} />
+              <span>{entry.name}</span>
+            </button>
+            {isOpen && <FolderContents {...props} dir={next} />}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
