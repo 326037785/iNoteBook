@@ -1,5 +1,11 @@
-import { isValidElement, useEffect, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { isValidElement, useEffect, useMemo, useRef } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
+import rehypeSlug from "rehype-slug";
+import remarkGemoji from "remark-gemoji";
+import { closeNamedAnchors, followAnchor, previewSchema } from "../markdownHtml";
+import MarkdownImage from "./MarkdownImage";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -53,41 +59,22 @@ function MermaidBlock({ chart }: MermaidBlockProps) {
   return <div className="mermaid-panel" ref={ref} />;
 }
 
-function FolderImage({ root, dir, src, alt }: { root: string; dir: string; src: string; alt: string }) {
-  const [url, setUrl] = useState("");
-  useEffect(() => {
-    let active = true;
-    setUrl("");
-    async function load() {
-      const parts = dir ? dir.split("/") : [];
-      for (const segment of decodeURIComponent(src.split(/[?#]/)[0]).split("/")) {
-        if (segment === "..") { if (!parts.pop()) return; }
-        else if (segment && segment !== ".") parts.push(segment);
-      }
-      const file = parts.join("/");
-      if (!/\.(png|jpe?g|webp|gif)$/i.test(file)) return;
-      const image = await window.iNoteBook?.folders.read(root, file);
-      if (active && image?.kind === "image") setUrl(image.url);
-    }
-    load().catch(error => console.warn("[image]", error));
-    return () => { active = false; };
-  }, [root, dir, src]);
-  return url ? <img src={url} alt={alt} /> : <span>{alt || src}</span>;
-}
-
 function RichPreview({ markdown, mode, imageRoot, imageDir = "" }: RichPreviewProps) {
-  const imageRenderer = useMemo(() => imageRoot ? {
-    img({ src = "", alt = "" }: { src?: string; alt?: string }) {
-      return /^(?:[a-z]+:|\/)/i.test(src) ? <img src={src} alt={alt} /> :
-        <FolderImage root={imageRoot} dir={imageDir} src={src} alt={alt} />;
+  const imageRenderer = useMemo<Components>(() => ({
+    img({ src = "", alt, title, width, height }) {
+      return <MarkdownImage key={src} root={imageRoot} dir={imageDir} src={src}
+        alt={alt} title={title} width={width} height={height} />;
     }
-  } : {}, [imageRoot, imageDir]);
+  }), [imageRoot, imageDir]);
   const enhanced = mode === "enhanced";
   return (
-    <article className="preview markdown-body">
+    <article className="preview markdown-body" onClick={followAnchor}>
       <ReactMarkdown
-        remarkPlugins={enhanced ? [remarkGfm, remarkMath] : mode === "gfm" ? [remarkGfm] : []}
-        rehypePlugins={enhanced ? [rehypeKatex, rehypeHighlight] : [rehypeHighlight]}
+        remarkPlugins={enhanced ? [remarkGfm, remarkMath, remarkGemoji] : mode === "gfm" ? [remarkGfm, remarkGemoji] : []}
+        rehypePlugins={[
+          closeNamedAnchors, rehypeRaw, rehypeSlug, [rehypeSanitize, previewSchema],
+          ...(enhanced ? [rehypeKatex] : []), rehypeHighlight
+        ]}
         components={{
           ...imageRenderer,
           pre({ children }) {

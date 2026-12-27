@@ -114,6 +114,33 @@ async function verify(win, restore) {
   await wait(100);
   assert(await run(() => document.querySelector("aside").offsetWidth === 360 &&
     document.querySelector(".main-bar").scrollWidth <= document.querySelector(".main-bar").clientWidth));
+  await run(async () => {
+    document.querySelector(".view-modes button:nth-child(2)").click();
+    await new Promise(resolve => setTimeout(resolve, 80));
+    document.querySelector("textarea.editor").focus();
+    const sample = [
+      "[Models](#3d_models)", "", "Paragraph\n\n".repeat(30),
+      '<a name="3d_models" />', "", "### Models",
+      "<b>Dataset</b> [[Link]](https://example.org/)", "<br>Description",
+      '<p align="center"><img width="50%" src="javascript:bad" onerror="bad()"></p>',
+      "", "~~~html", '<a name="code" />', "~~~", "", "$x^2$",
+      "", "<script>window.bad = true</script>", "", "More\n\n".repeat(30)
+    ].join("\n");
+    document.execCommand("insertText", false, sample);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    const preview = document.querySelector(".preview");
+    const anchor = preview.querySelector('a[name$="3d_models"]');
+    if (!anchor || anchor.textContent || preview.querySelector("b")?.textContent !== "Dataset" ||
+        !preview.querySelector("br") || !preview.querySelector('p[align="center"]') ||
+        !preview.querySelector(".katex") || !preview.querySelector("pre code")?.textContent.includes('name="code"') ||
+        preview.querySelector("script, [onerror], [src^='javascript:']") || window.bad) {
+      throw Error("Mixed Markdown preview failed");
+    }
+    preview.scrollTop = 0;
+    preview.querySelector('a[href="#3d_models"]').click();
+    if (!preview.scrollTop) throw Error("Named anchor did not scroll the preview");
+  });
+  console.log("Mixed Markdown and HTML preview OK");
   wc.disableDeviceEmulation();
   win.setSize(850, 560);
 }

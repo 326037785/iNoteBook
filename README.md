@@ -22,6 +22,7 @@ Drag the sidebar edge to resize it. Double-click it to return to automatic sizin
 - Choose **New note** and paste into the editor. Rich selections convert to editable Markdown, including headings, lists, tables, fenced code and KaTeX with embedded TeX. Use Ctrl+Shift+V for plain text. Save with Ctrl+S.
 - Ctrl+Enter switches between editing and preview. Choose enhanced Markdown for math and Mermaid, GitHub Markdown for tables and tasks, or CommonMark. Split shows the Markdown source and preview together.
 - In SQLite projects, **Sources → Add Sources** imports UTF-8 .html and .htm files as snapshots in SQLite. Use **View source** to inspect markup. A pasted document beginning with an HTML doctype or html tag opens as HTML on Preview. Choose **HTML preview** manually for a fragment or a single fenced html block. In SQLite projects, export as HTML from this view to keep the page source.
+- All Markdown previews render sanitized inline HTML, including named anchors, bold text, line breaks and aligned images. Enhanced and GitHub modes expand emoji shortcodes. GitHub blob image links use a matching local repository directory first, then the raw image URL. Remote-only images need a working connection.
 - HTML opens in a sandboxed Chromium frame. Enable **Run scripts** only for trusted interactive lessons. Use self-contained pages with embedded styles, scripts and images. Remote dependencies and sidecar folders are unavailable in preview.
 
 ## Project Structure
