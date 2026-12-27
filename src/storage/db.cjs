@@ -244,9 +244,13 @@ async function listProjects() {
        title,
        description,
        created_at AS createdAt,
-       updated_at AS updatedAt
+       (SELECT COUNT(*) FROM notes WHERE project_id = projects.id) AS noteCount,
+       (SELECT COUNT(*) FROM sources WHERE project_id = projects.id) AS sourceCount,
+       MAX(updated_at,
+           COALESCE((SELECT MAX(updated_at) FROM notes WHERE project_id = projects.id), updated_at),
+           COALESCE((SELECT MAX(updated_at) FROM sources WHERE project_id = projects.id), updated_at)) AS updatedAt
      FROM projects
-     ORDER BY datetime(updated_at) DESC, id ASC`
+     ORDER BY updatedAt DESC, id ASC`
   );
 }
 

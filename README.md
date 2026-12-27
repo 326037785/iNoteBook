@@ -2,11 +2,15 @@
 
 iNoteBook opens a local workspace for projects, sources, and Markdown notes. Workspace → Open NotebookLM opens the online service in a separate window with its own session.
 
+## Projects
+
+The home page lists projects by recent activity with note and source counts. Create a project or open a card. Use **All projects** to return. Within a project, **Notes** and **Sources** share one search field. **More** contains theme, reading width, export, tags and version history. Import history covers all projects.
+
 ## Capture and preview
 
-- Choose **New Markdown note** and paste into the editor. Rich selections convert to editable Markdown, including headings, lists, tables, fenced code and KaTeX with embedded TeX. Use Ctrl+Shift+V for plain text. Save with Ctrl+S.
+- Choose **New note** and paste into the editor. Rich selections convert to editable Markdown, including headings, lists, tables, fenced code and KaTeX with embedded TeX. Use Ctrl+Shift+V for plain text. Save with Ctrl+S.
 - Ctrl+Enter switches between editing and preview. Choose enhanced Markdown for math and Mermaid, GitHub Markdown for tables and tasks, or CommonMark. Split shows the Markdown source and preview together.
-- **Add Sources** imports UTF-8 .html and .htm files as snapshots in SQLite. Use **View source** to inspect markup. A pasted document beginning with an HTML doctype or html tag opens as HTML on Render. Choose **HTML preview** manually for a fragment or a single fenced html block. Export as HTML from this view to keep the page source.
+- **Sources → Add Sources** imports UTF-8 .html and .htm files as snapshots in SQLite. Use **View source** to inspect markup. A pasted document beginning with an HTML doctype or html tag opens as HTML on Preview. Choose **HTML preview** manually for a fragment or a single fenced html block. Export as HTML from this view to keep the page source.
 - HTML opens in a sandboxed Chromium frame. Enable **Run scripts** only for trusted interactive lessons. Use self-contained pages with embedded styles, scripts and images. Remote dependencies and sidecar folders are unavailable in preview.
 
 ## Project Structure

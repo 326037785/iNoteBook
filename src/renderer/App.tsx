@@ -1,3 +1,4 @@
+import ProjectHome from "./components/ProjectHome";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import PdfSourceViewer from "./components/PdfSourceViewer";
 import HtmlPreview, { htmlDocument } from "./components/HtmlPreview";
@@ -31,7 +32,7 @@ declare global {
   interface Window {
     iNoteBook?: {
       listProjects: () => Promise<ProjectSummary[]>;
-      createProject: (payload: { title: string; description?: string }) => Promise<ProjectSummary>;
+      createProject: (payload: { title: string; description?: string }) => Promise<Omit<ProjectSummary, "noteCount" | "sourceCount">>;
       updateProject: (payload: { id: number; title: string; description?: string }) => Promise<{ ok: boolean; error?: string }>;
       deleteProject: (id: number) => Promise<{ ok: boolean; error?: string }>;
       listNotes: (projectId?: number | null) => Promise<NoteSummary[]>;
@@ -79,23 +80,6 @@ declare global {
     };
   }
 }
-
-const SAMPLE_MD = `# Offline workspace
-
-Write Markdown notes here. Imported files live as project sources, and notes stay Markdown-only.
-
-- Create or open a project
-- Import PDF, TXT, or MD sources
-- Scan sources and turn useful passages into Markdown notes
-
-\`\`\`mermaid
-graph TD
-  A[Project] --> B[Sources]
-  A --> C[Markdown Notes]
-  B --> D[Snippets]
-  D --> C
-\`\`\`
-`;
 
 function fileName(filePath: string | null | undefined) {
   if (!filePath) {
@@ -230,24 +214,96 @@ function getSourceSnippetFromSelection(selection: string, content: string, query
 }
 
 function App() {
-  const params = new URLSearchParams(window.location.search);
-  const mode = params.get("mode") || "offline";
-
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
-  const [newProjectTitle, setNewProjectTitle] = useState("");
-  const [projectManagerOpen, setProjectManagerOpen] = useState(false);
-  const [projectSearch, setProjectSearch] = useState("");
-  const [editingProjectId, setEditingProjectId] = useState<number | null>(null);
-  const [editingProjectTitle, setEditingProjectTitle] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [themeName, setThemeName] = useState<ThemeName>(() => {
+    const stored = localStorage.getItem("inotebook_theme");
+    return stored === "paper" || stored === "light" || stored === "mint" || stored === "dark" ? stored : "paper";
+  });
 
+  async function refreshProjects() {
+    if (!window.iNoteBook) {
+      return;
+    }
+    const result = await window.iNoteBook.listProjects();
+    setProjects(result);
+  }
+
+  async function createProject(title: string) {
+    if (!window.iNoteBook) return;
+    const project = await window.iNoteBook.createProject({ title });
+    await refreshProjects();
+    setActiveProjectId(project.id);
+  }
+
+  async function renameProject(project: ProjectSummary, title: string) {
+    if (!window.iNoteBook) return;
+    const result = await window.iNoteBook.updateProject({ id: project.id, title, description: project.description });
+    if (!result.ok) throw new Error(result.error || "Rename failed");
+    await refreshProjects();
+  }
+
+  async function deleteProject(project: ProjectSummary) {
+    if (!window.iNoteBook) {
+      return;
+    }
+    const confirmed = window.confirm(
+      `Delete project "${project.title}"?\n\nThis removes its sources and Markdown notes from iNoteBook. Original source files on disk will not be deleted.`
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    const result = await window.iNoteBook.deleteProject(project.id);
+    if (!result.ok) throw new Error(result.error || "Delete failed");
+    await refreshProjects();
+  }
+
+  useEffect(() => {
+    refreshProjects().catch((error) => {
+      console.error("failed to load projects", error);
+      setLoadFailed(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem("inotebook_theme", themeName);
+  }, [themeName]);
+
+  const activeProject = projects.find(project => project.id === activeProjectId);
+  if (activeProject) {
+    return <ProjectWorkspace key={activeProject.id} project={activeProject} themeName={themeName}
+      setThemeName={setThemeName} onBack={() => {
+        setActiveProjectId(null);
+        refreshProjects().catch(() => setLoadFailed(true));
+      }} />;
+  }
+  return (
+    <div className={"app-shell home-shell theme-" + themeName}>
+      <ProjectHome projects={projects} onOpen={setActiveProjectId} onCreate={createProject}
+        onRename={renameProject} onDelete={deleteProject} />
+      {loadFailed && <p role="alert">Failed to load projects</p>}
+    </div>
+  );
+}
+
+type WorkspaceProps = {
+  project: ProjectSummary;
+  themeName: ThemeName;
+  setThemeName: (theme: ThemeName) => void;
+  onBack: () => void;
+};
+
+function ProjectWorkspace({ project, themeName, setThemeName, onBack }: WorkspaceProps) {
+  const activeProjectId = project.id;
+  const [tab, setTab] = useState<"notes" | "sources">("notes");
+  const [moreOpen, setMoreOpen] = useState(false);
+  const workspaceRequest = useRef(0);
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [sources, setSources] = useState<SourceSummary[]>([]);
   const [notesView, setNotesView] = useState<NotesView>("all");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
-  const [sourceListSearch, setSourceListSearch] = useState("");
-  const [noteListSearch, setNoteListSearch] = useState("");
-
   const [activeKind, setActiveKind] = useState<ActiveKind>("draft-note");
   const [activeNoteId, setActiveNoteId] = useState<number | null>(null);
   const [activeSourceId, setActiveSourceId] = useState<number | null>(null);
@@ -255,7 +311,7 @@ function App() {
   const [sourcePath, setSourcePath] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<string | null>(null);
   const [title, setTitle] = useState("New note");
-  const [content, setContent] = useState(SAMPLE_MD);
+  const [content, setContent] = useState("");
   const [tagsInput, setTagsInput] = useState("");
   const [isPinned, setIsPinned] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
@@ -281,58 +337,14 @@ function App() {
   const deferredSearch = useDeferredValue(searchInput);
   const [status, setStatus] = useState("Ready");
   const [focusMode, setFocusMode] = useState(false);
-  const [workspaceChromeCollapsed, setWorkspaceChromeCollapsed] = useState(() => {
-    return localStorage.getItem("inotebook_workspace_chrome_collapsed") === "true";
-  });
-  const [themeName, setThemeName] = useState<ThemeName>(() => {
-    const stored = localStorage.getItem("inotebook_theme");
-    return stored === "paper" || stored === "light" || stored === "mint" || stored === "dark" ? stored : "paper";
-  });
   const [readWidth, setReadWidth] = useState<"normal" | "narrow" | "wide">("normal");
 
-  const activeProject = projects.find((project) => project.id === activeProjectId) ?? projects[0] ?? null;
-  const filteredProjects = useMemo(() => {
-    const query = projectSearch.trim().toLowerCase();
-    if (!query) {
-      return projects;
-    }
-    return projects.filter((project) => project.title.toLowerCase().includes(query));
-  }, [projectSearch, projects]);
-  const filteredSources = useMemo(() => {
-    const query = sourceListSearch.trim().toLowerCase();
-    if (!query) {
-      return sources;
-    }
-    return sources.filter((source) =>
-      [source.title, source.filePath, source.sourceType, source.snippet ?? ""]
-        .join(" ")
-        .toLowerCase()
-        .includes(query)
-    );
-  }, [sourceListSearch, sources]);
-  const filteredNotes = useMemo(() => {
-    const query = noteListSearch.trim().toLowerCase();
-    if (!query) {
-      return notes;
-    }
-    return notes.filter((note) =>
-      [note.title, note.tags ?? "", note.sourceType ?? "", note.snippet ?? ""]
-        .join(" ")
-        .toLowerCase()
-        .includes(query)
-    );
-  }, [noteListSearch, notes]);
   const currentSourceType = activeKind === "source" ? sourceType : sourceTypeFromPath(sourcePath);
   const sourceProfile = sourceProfileFor(currentSourceType);
   const sourceStats = useMemo(() => sourceStatsFor(content), [content]);
   const isSourceActive = activeKind === "source";
   const isPdfSource = isSourceActive && sourceProfile.kind === "pdf";
   const isNoteActive = activeKind === "note" || activeKind === "draft-note";
-  const wordCount = useMemo(() => {
-    const trimmed = content.trim();
-    if (!trimmed) return 0;
-    return trimmed.split(/\s+/).filter(Boolean).length;
-  }, [content]);
   const sourceMatchCount = useMemo(() => {
     const query = sourceQuery.trim();
     if (!query || !isSourceActive) {
@@ -341,39 +353,12 @@ function App() {
     const matches = content.match(new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"));
     return matches?.length ?? 0;
   }, [content, isSourceActive, sourceQuery]);
-  const compactStatus = isSourceActive
-    ? `${sourceStats}${sourceMatchCount ? `, ${sourceMatchCount} match(es)` : ""}`
-    : isNoteActive
-      ? `${wordCount} words${isDirty ? " · Unsaved" : ""}`
-      : status;
-
-  function toggleFocusMode() {
-    const nextFocusMode = !focusMode;
-    setFocusMode(nextFocusMode);
-    if (nextFocusMode) {
-      setWorkspaceChromeCollapsed(true);
-    }
-  }
-
-  async function refreshProjects() {
-    if (!window.iNoteBook) {
-      return;
-    }
-    const result = await window.iNoteBook.listProjects();
-    setProjects(result);
-    setActiveProjectId((current) => {
-      if (current && result.some((project) => project.id === current)) {
-        return current;
-      }
-      return result[0]?.id ?? null;
-    });
-  }
-
   async function refreshWorkspace(projectId = activeProjectId) {
     if (!window.iNoteBook || !projectId) {
       return;
     }
 
+    const request = ++workspaceRequest.current;
     const query = deferredSearch.trim();
     const [noteResult, sourceResult, historyResult] = await Promise.all([
       query ? window.iNoteBook.searchNotes(query, projectId) : window.iNoteBook.listNotesByView(notesView, projectId),
@@ -382,6 +367,7 @@ function App() {
         : window.iNoteBook.listSources(projectId, sourceFilter),
       window.iNoteBook.importHistory(8)
     ]);
+    if (request !== workspaceRequest.current) return;
     setNotes(noteResult);
     setSources(sourceResult);
     setImportHistory(historyResult);
@@ -414,17 +400,6 @@ function App() {
     setShowPdfTextLayer(false);
     setIsDirty(false);
     setTimeout(() => titleInputRef.current?.focus(), 0);
-  }
-
-  function switchProject(projectId: number) {
-    if (!canLeaveEditor()) return;
-    setActiveProjectId(projectId);
-    startNewNote("");
-    setSearchInput("");
-    setSourceQuery("");
-    setSourceListSearch("");
-    setNoteListSearch("");
-    setStatus("Project switched");
   }
 
   async function loadNote(id: number) {
@@ -598,82 +573,6 @@ function App() {
     }
   }
 
-  async function createProject() {
-    if (!window.iNoteBook) {
-      return;
-    }
-    const titleValue = newProjectTitle.trim();
-    if (!titleValue) {
-      setStatus("Project title is required");
-      return;
-    }
-
-    if (!canLeaveEditor()) return;
-    const project = await window.iNoteBook.createProject({ title: titleValue });
-    setNewProjectTitle("");
-    setActiveProjectId(project.id);
-    startNewNote("");
-    setProjectManagerOpen(false);
-    setStatus("Project created");
-    await refreshProjects();
-  }
-
-  function beginProjectRename(project: ProjectSummary) {
-    setEditingProjectId(project.id);
-    setEditingProjectTitle(project.title);
-  }
-
-  async function saveProjectRename(project: ProjectSummary) {
-    if (!window.iNoteBook) {
-      return;
-    }
-    const nextTitle = editingProjectTitle.trim();
-    if (!nextTitle) {
-      setStatus("Project title is required");
-      return;
-    }
-
-    const result = await window.iNoteBook.updateProject({
-      id: project.id,
-      title: nextTitle,
-      description: project.description
-    });
-    if (!result.ok) {
-      setStatus(`Rename failed: ${result.error ?? "Unknown error"}`);
-      return;
-    }
-
-    setEditingProjectId(null);
-    setEditingProjectTitle("");
-    await refreshProjects();
-    setStatus("Project renamed");
-  }
-
-  async function deleteProject(project: ProjectSummary) {
-    if (!window.iNoteBook) {
-      return;
-    }
-    const confirmed = window.confirm(
-      `Delete project "${project.title}"?\n\nThis removes its sources and Markdown notes from iNoteBook. Original source files on disk will not be deleted.`
-    );
-    if (!confirmed) {
-      return;
-    }
-
-    const wasActive = activeProjectId === project.id;
-    const result = await window.iNoteBook.deleteProject(project.id);
-    if (!result.ok) {
-      setStatus(`Delete project failed: ${result.error ?? "Unknown error"}`);
-      return;
-    }
-
-    if (wasActive) {
-      startNewNote("");
-    }
-    await refreshProjects();
-    setStatus("Project deleted");
-  }
-
   async function addSourceFiles() {
     if (!window.iNoteBook) {
       return;
@@ -694,6 +593,7 @@ function App() {
     await refreshWorkspace();
     setStatus(`Imported ${result.imported.length} source(s), skipped ${result.skipped.length}`);
     setImportPanelOpen(result.skipped.length > 0);
+    setTab("sources");
   }
 
   async function createNoteFromSource(kind: "whole" | "selection" | "context") {
@@ -724,6 +624,7 @@ function App() {
     });
 
     await refreshWorkspace();
+    setTab("notes");
     await loadNote(created.id);
     setStatus("Markdown note created from source");
   }
@@ -833,13 +734,6 @@ function App() {
   }
 
   useEffect(() => {
-    refreshProjects().catch((error) => {
-      console.error("failed to load projects", error);
-      setStatus("Failed to load projects");
-    });
-  }, []);
-
-  useEffect(() => {
     if (!activeProjectId) {
       return;
     }
@@ -848,14 +742,6 @@ function App() {
       setStatus("Failed to load workspace");
     });
   }, [activeProjectId, deferredSearch, notesView, sourceFilter]);
-
-  useEffect(() => {
-    localStorage.setItem("inotebook_theme", themeName);
-  }, [themeName]);
-
-  useEffect(() => {
-    localStorage.setItem("inotebook_workspace_chrome_collapsed", String(workspaceChromeCollapsed));
-  }, [workspaceChromeCollapsed]);
 
   useEffect(() => {
     if (!isDirty || !isNoteActive || !activeProjectId || !title.trim()) return;
@@ -889,6 +775,8 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!activeProjectId) return;
+      if (event.key === "Escape") { setMoreOpen(false); setFocusMode(false); }
       if (!(event.ctrlKey || event.metaKey)) {
         return;
       }
@@ -920,113 +808,19 @@ function App() {
   }, [activeNoteId, activeProjectId, content, isFavorite, isNoteActive, isPinned, linkedSourceId, sourcePath, sourceType, tagsInput, title]);
 
   return (
-    <div className={`app-shell theme-${themeName} ${focusMode ? "focus-mode" : ""} ${workspaceChromeCollapsed ? "chrome-collapsed" : ""} read-width-${readWidth}`}>
-      <aside className="sidebar project-sidebar">
-        <h1>iNoteBook</h1>
-        <p className="mode-badge">Mode: {mode.toUpperCase()}</p>
-
-        <section className="sidebar-section">
-          <div className="sidebar-heading">
-            <span>Projects</span>
-            <small>{projects.length}</small>
-          </div>
-          <select
-            className="project-select"
-            aria-label="Active project"
-            value={activeProjectId ?? ""}
-            onChange={(event) => {
-              const nextProjectId = Number(event.target.value);
-              if (Number.isFinite(nextProjectId)) {
-                switchProject(nextProjectId);
-              }
-            }}
-          >
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.title}
-              </option>
-            ))}
-          </select>
-          <button className="project-manager-toggle" onClick={() => setProjectManagerOpen((open) => !open)}>
-            {projectManagerOpen ? "Hide Project Manager" : "Manage Projects"}
-          </button>
-
-          {projectManagerOpen ? (
-            <div className="project-manager">
-              <div className="project-create">
-                <input
-                  value={newProjectTitle}
-                  onChange={(event) => setNewProjectTitle(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") createProject();
-                  }}
-                  placeholder="New project"
-                />
-                <button onClick={createProject}>Add</button>
-              </div>
-              <input
-                className="project-search"
-                value={projectSearch}
-                onChange={(event) => setProjectSearch(event.target.value)}
-                placeholder="Find project"
-              />
-              <ul className="project-manage-list">
-                {filteredProjects.length === 0 ? (
-                  <li className="project-empty">No matching project.</li>
-                ) : (
-                  filteredProjects.map((project) => (
-                    <li key={project.id}>
-                      <div className={`project-manage-item ${project.id === activeProjectId ? "active" : ""}`}>
-                        {editingProjectId === project.id ? (
-                          <>
-                            <input
-                              value={editingProjectTitle}
-                              onChange={(event) => setEditingProjectTitle(event.target.value)}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter") saveProjectRename(project);
-                                if (event.key === "Escape") {
-                                  setEditingProjectId(null);
-                                  setEditingProjectTitle("");
-                                }
-                              }}
-                              autoFocus
-                            />
-                            <button onClick={() => saveProjectRename(project)}>Save</button>
-                          </>
-                        ) : (
-                          <>
-                            <button className="project-name-button" onClick={() => switchProject(project.id)}>
-                              <span>{project.title}</span>
-                              <small>{formatDate(project.updatedAt)}</small>
-                            </button>
-                            <div className="project-item-actions">
-                              <button onClick={() => beginProjectRename(project)}>Rename</button>
-                              <button className="danger" onClick={() => deleteProject(project)} disabled={projects.length <= 1}>
-                                Delete
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </li>
-                  ))
-                )}
-              </ul>
-            </div>
-          ) : null}
-        </section>
-
-        <section className="sidebar-section">
-          <div className="sidebar-heading">
-            <span>Sources</span>
-            <small>{filteredSources.length}/{sources.length}</small>
-          </div>
-          <input
-            className="sidebar-search"
-            value={sourceListSearch}
-            onChange={(event) => setSourceListSearch(event.target.value)}
-            placeholder="Filter sources"
-          />
+    <div className={`app-shell theme-${themeName} ${focusMode ? "focus-mode" : ""} read-width-${readWidth}`}>
+      <aside className="sidebar">
+        <button className="back-projects" onClick={() => { if (canLeaveEditor()) onBack(); }}>&larr; All projects</button>
+        <h1>{project.title}</h1>
+        <input type="search" className="sidebar-search" value={searchInput}
+          onChange={event => setSearchInput(event.target.value)} placeholder="Search project" aria-label="Search project" />
+        <nav className="library-tabs">
+          <button aria-pressed={tab === "notes"} onClick={() => setTab("notes")}>Notes {notes.length}</button>
+          <button aria-pressed={tab === "sources"} onClick={() => setTab("sources")}>Sources {sources.length}</button>
+        </nav>
+        {tab === "sources" ? (
+        <section>
+          <button className="new-note-btn" onClick={addSourceFiles}>+ Add Sources</button>
           <div className="source-filter">
             {(["all", "md", "txt", "pdf", "html"] as SourceFilter[]).map((filter) => (
               <button
@@ -1039,10 +833,10 @@ function App() {
             ))}
           </div>
           <ul>
-            {filteredSources.length === 0 ? (
+            {sources.length === 0 ? (
               <li className="sidebar-empty">No matching source.</li>
             ) : (
-              filteredSources.map((source) => (
+              sources.map((source) => (
               <li key={source.id}>
                 <div className={`source-list-item ${activeKind === "source" && source.id === activeSourceId ? "active" : ""}`}>
                   <button className="source-title-button" onClick={() => { if (canLeaveEditor()) void loadSource(source.id); }}>
@@ -1064,29 +858,19 @@ function App() {
             )}
           </ul>
         </section>
-
-        <section className="sidebar-section">
-          <div className="sidebar-heading">
-            <span>Markdown Notes</span>
-            <small>{filteredNotes.length}/{notes.length}</small>
-          </div>
-          <input
-            className="sidebar-search"
-            value={noteListSearch}
-            onChange={(event) => setNoteListSearch(event.target.value)}
-            placeholder="Filter notes"
-          />
+        ) : (
+        <section>
+          <button className="new-note-btn" onClick={() => { if (canLeaveEditor()) startNewNote(""); }}>+ New note</button>
           <div className="view-switcher">
             <button className={notesView === "all" ? "active" : ""} onClick={() => setNotesView("all")}>All</button>
             <button className={notesView === "favorites" ? "active" : ""} onClick={() => setNotesView("favorites")}>Fav</button>
             <button className={notesView === "pinned" ? "active" : ""} onClick={() => setNotesView("pinned")}>Pin</button>
           </div>
-          <button className="new-note-btn" onClick={() => { if (canLeaveEditor()) startNewNote(""); }}>+ New Markdown note</button>
           <ul>
-            {filteredNotes.length === 0 ? (
+            {notes.length === 0 ? (
               <li className="sidebar-empty">No matching note.</li>
             ) : (
-              filteredNotes.map((note) => (
+              notes.map((note) => (
               <li key={note.id}>
                 <div className={`note-list-item ${activeKind === "note" && note.id === activeNoteId ? "active" : ""}`}>
                   <button className="note-title-button" onClick={() => { if (canLeaveEditor()) void loadNote(note.id); }}>
@@ -1113,64 +897,46 @@ function App() {
             )}
           </ul>
         </section>
+        )}
       </aside>
 
       <main className="workspace">
-        {workspaceChromeCollapsed ? (
-          <header className="compact-toolbar">
-            <div className="compact-title-group">
-              <strong title={title}>{title || "Untitled"}</strong>
-              <span>{activeProject?.title ?? "No project"} · {isSourceActive ? sourceProfile.label : "Markdown Note"}</span>
+        <header className="toolbar main-bar">
+          <input ref={titleInputRef} className="title-input" aria-label="Title" value={title} readOnly={isSourceActive}
+            onChange={event => { setTitle(event.target.value); setIsDirty(true); }} placeholder="Title" />
+          {isNoteActive && (
+            <div className="view-modes">
+              <button aria-pressed={mdViewMode === "edit"} onClick={() => setMdViewMode("edit")}>Edit</button>
+              <button aria-pressed={mdViewMode === "split"} onClick={() => setMdViewMode("split")}>Split</button>
+              <button aria-pressed={mdViewMode === "render" || mdViewMode === "html"}
+                onClick={() => { if (mdViewMode === "edit" || mdViewMode === "split") togglePreview(); }}>Preview</button>
             </div>
-            {isSourceActive ? (
-              <input
-                className="compact-source-search"
-                value={sourceQuery}
-                onChange={(event) => setSourceQuery(event.target.value)}
-                placeholder="Find in source"
-                aria-label="Find in source"
-              />
-            ) : null}
-            <span className="compact-status">{compactStatus}</span>
-            {isNoteActive ? (
-              <>
-                <button onClick={togglePreview}>
-                  {mdViewMode === "render" || mdViewMode === "html" ? "Edit" : "Render"}
-                </button>
-                <button onClick={saveCurrentNote}>Save</button>
-              </>
-            ) : null}
-            <button onClick={toggleFocusMode}>{focusMode ? "Exit Focus" : "Focus"}</button>
-            <button className="primary-compact-action" onClick={() => setWorkspaceChromeCollapsed(false)}>
-              Controls
-            </button>
-          </header>
-        ) : null}
-
-        {!workspaceChromeCollapsed ? (
-          <>
-        <header className="toolbar">
-          <input
-            ref={titleInputRef}
-            className="title-input"
-            value={title}
-            onChange={(event) => { setTitle(event.target.value); if (isNoteActive) setIsDirty(true); }}
-            placeholder="Title"
-          />
-          <input
-            className="search-input"
-            value={searchInput}
-            onChange={(event) => setSearchInput(event.target.value)}
-            placeholder="Search project"
-          />
-          <button onClick={addSourceFiles}>
-            Add Sources
-          </button>
-          <button onClick={() => setImportPanelOpen((current) => !current)}>
-            {importPanelOpen ? "Hide History" : "Import History"}
-          </button>
-          <button onClick={toggleFocusMode}>{focusMode ? "Exit Focus" : "Focus"}</button>
-          <button onClick={() => setWorkspaceChromeCollapsed(true)}>Hide Controls</button>
+          )}
+          {(isNoteActive || sourceProfile.kind === "md") && (
+            <select aria-label="Preview format" value={mdViewMode === "html" ? "html" : markdownMode}
+                onChange={(event) => {
+                  const mode = event.target.value;
+                  if (mode === "html") setMdViewMode("html");
+                  else {
+                    setMarkdownMode(mode as MarkdownMode);
+                    if (mdViewMode !== "split") setMdViewMode("render");
+                  }
+                }}>
+                <option value="enhanced">MD + Math + Mermaid</option>
+                <option value="gfm">GitHub Markdown</option>
+                <option value="commonmark">CommonMark</option>
+                {isNoteActive && <option value="html">HTML preview</option>}
+              </select>
+          )}
+          {isNoteActive && <button className={isDirty ? "primary-save-action" : ""} onClick={saveCurrentNote}>
+            {isDirty ? "Save *" : "Save"}
+          </button>}
+          <button onClick={() => setFocusMode(!focusMode)}>{focusMode ? "Exit Focus" : "Focus"}</button>
+          <button aria-expanded={moreOpen} onClick={() => setMoreOpen(!moreOpen)}>More</button>
+        </header>
+        {moreOpen && (
+        <section className="toolbar options-bar">
+          <button onClick={() => setImportPanelOpen(!importPanelOpen)}>Import History</button>
           <select aria-label="Theme" value={themeName} onChange={(event) => setThemeName(event.target.value as ThemeName)}>
             <option value="paper">Theme: Paper</option>
             <option value="light">Theme: Light</option>
@@ -1184,8 +950,6 @@ function App() {
           </select>
           {isNoteActive ? (
             <>
-              <button onClick={() => setMdViewMode("edit")} disabled={mdViewMode === "edit"}>Edit</button>
-              <button onClick={() => setMdViewMode("split")} disabled={mdViewMode === "split"}>Split</button>
               <select aria-label="Export format" value={exportFormat} onChange={(event) => setExportFormat(event.target.value as ExportFormat)}>
                 <option value="md">MD</option>
                 <option value="txt">TXT</option>
@@ -1218,27 +982,16 @@ function App() {
                 ))}
               </select>
               <button onClick={restoreSelectedVersion} disabled={selectedVersionId === null || activeNoteId === null}>Restore</button>
-              <button className={isDirty ? "primary-save-action" : ""} onClick={saveCurrentNote}>
-                {isDirty ? "Save ●" : "Save"}
-              </button>
               <button onClick={removeCurrentNote} disabled={activeNoteId === null}>Delete</button>
             </>
           ) : null}
-          <span className="toolbar-status">{status}</span>
-        </header>
-
-        {activeProject ? (
-          <div className="project-strip">
-            <strong>{activeProject.title}</strong>
-            <span>{sources.length} sources</span>
-            <span>{notes.length} Markdown notes</span>
-          </div>
-        ) : null}
+        </section>
+        )}
 
         {importPanelOpen ? (
           <section className={`import-panel ${importPanelOpen ? "open" : "collapsed"}`}>
             <button className="import-panel-toggle" onClick={() => setImportPanelOpen((current) => !current)}>
-              <span className="import-panel-title">Recent Source Imports</span>
+              <span className="import-panel-title">Recent imports (all projects)</span>
               <span className="import-panel-summary">Files are imported immediately after selection</span>
               <span className="import-panel-arrow" aria-hidden>v</span>
             </button>
@@ -1270,45 +1023,13 @@ function App() {
           </div>
         ) : null}
 
-        <section className="content-header">
-          <div className="content-mode-group">
-            <span className="content-mode-chip">
-              {isSourceActive ? sourceProfile.label : "Markdown Note"}
-            </span>
-            <span className="content-mode-hint">
-              {isSourceActive ? sourceProfile.hint : "Ctrl+S save · Ctrl+Enter render · Ctrl+B bold · Ctrl+I italic · Ctrl+K link"}
-            </span>
-            {isNoteActive || sourceProfile.kind === "md" ? (
-              <select aria-label="Preview format" value={mdViewMode === "html" ? "html" : markdownMode}
-                onChange={(event) => {
-                  const mode = event.target.value;
-                  if (mode === "html") setMdViewMode("html");
-                  else {
-                    setMarkdownMode(mode as MarkdownMode);
-                    if (mdViewMode !== "split") setMdViewMode("render");
-                  }
-                }}>
-                <option value="enhanced">Markdown + Math + Mermaid</option>
-                <option value="gfm">GitHub Markdown</option>
-                <option value="commonmark">CommonMark</option>
-                {isNoteActive && <option value="html">HTML preview</option>}
-              </select>
-            ) : null}
-            {isSourceActive ? <span className="source-stat">{sourceStats}</span> : null}
-          </div>
-          {isSourceActive && sourceProfile.kind === "html" ? (
-            <button onClick={() => setMdViewMode(mdViewMode === "html" ? "edit" : "html")}>
-              {mdViewMode === "html" ? "View source" : "HTML preview"}
-            </button>
-          ) : null}
-          {isNoteActive ? (
-            <button
-              className={`content-render-toggle ${mdViewMode === "render" || mdViewMode === "html" ? "active" : ""}`}
-              onClick={togglePreview}
-            >
-              {mdViewMode === "render" || mdViewMode === "html" ? "Edit" : "Render"}
-            </button>
-          ) : (
+        {isSourceActive && !focusMode && (
+          <section className="content-header">
+            {sourceProfile.kind === "html" && (
+              <button onClick={() => setMdViewMode(mdViewMode === "html" ? "edit" : "html")}>
+                {mdViewMode === "html" ? "View source" : "HTML preview"}
+              </button>
+            )}
             <div className="browse-tools">
               <input
                 value={sourceQuery}
@@ -1349,10 +1070,8 @@ function App() {
                 <span>{sourceMatchCount ? `${sourceMatchCount} match(es)` : "No match"}</span>
               </span>
             </div>
-          )}
-        </section>
-          </>
-        ) : null}
+          </section>
+        )}
 
         <section className={`panes ${mdViewMode === "split" && isNoteActive ? "split" : ""}`}>
           {mdViewMode === "html" ? (
@@ -1411,6 +1130,7 @@ function App() {
             </>
           )}
         </section>
+        <footer className="workspace-status" role="status"><span>{status}</span><span>{isDirty ? "Unsaved" : sourceStats}</span></footer>
       </main>
     </div>
   );

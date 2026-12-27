@@ -17,6 +17,8 @@ export type NoteRecord = NoteSummary & {
 };
 
 export type ProjectSummary = {
+  noteCount: number;
+  sourceCount: number;
   id: number;
   title: string;
   description: string;
