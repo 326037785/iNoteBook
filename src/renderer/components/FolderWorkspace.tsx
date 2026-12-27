@@ -1,3 +1,4 @@
+import FolderContents from "./FolderContents";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FolderApi, FolderEntry, FolderFile } from "../../types/folders";
 import { pasteMarkdown } from "../markdown";
@@ -39,7 +40,6 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
   const editable = file?.kind === "text" && !/\.html?$/i.test(path);
   const dirty = file?.kind === "text" && (text !== file.text || (!path && !!draftName));
   const canLeave = () => !busy && (!dirty || window.confirm("Discard unsaved changes? Cancel to keep editing."));
-  const visible = entries.filter(entry => entry.name.toLowerCase().includes(query.trim().toLowerCase()));
 
   const refresh = useCallback(async () => {
     const id = ++listing.current;
@@ -152,23 +152,13 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
         <button className="new-note-btn" disabled={busy} onClick={() => newNote()}>+ New note</button>
         <div className="folder-location">
           {dir && <button onClick={() => browse(parent(dir))} aria-label="Parent folder">&uarr;</button>}
-          <span title={dir || root}>{dir || "Files"}</span>
+          <span title={dir || root}>{dir.split("/").pop() || "Files"}</span>
           <button aria-label="Refresh" onClick={() => void refresh()}>&#8635;</button>
         </div>
         <input type="search" className="sidebar-search" placeholder="Filter this folder" value={query}
           onChange={event => setQuery(event.target.value)} />
-        <ul className="folder-list">
-          {visible.map(entry => {
-            const next = join(dir, entry.name);
-            return <li key={next}>
-              <button disabled={busy} title={entry.name} aria-current={path === next ? "page" : undefined}
-                onClick={() => entry.directory ? browse(next) : void open(next)}>
-                {entry.directory ? "▸ " + entry.name + "/" : entry.name}
-              </button>
-            </li>;
-          })}
-          {!visible.length && <li className="sidebar-empty">No matching documents.</li>}
-        </ul>
+        <FolderContents key={dir} api={api} root={root} dir={dir} entries={entries} query={query}
+          selected={path} busy={busy} browse={browse} open={open} />
       </WorkspaceSidebar>
       <main className="workspace">
         <header className="toolbar main-bar">

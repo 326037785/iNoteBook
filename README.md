@@ -6,7 +6,7 @@ iNoteBook opens a local workspace for projects, sources, and Markdown notes. Wor
 
 **New project** creates a named subfolder in a parent directory you choose. **Open Folder** links an existing directory. Both use ordinary files. **Remove** forgets the shortcut and leaves the directory intact.
 
-- Browse one directory at a time. Filter by filename or use the up arrow to return to the parent. Dot-prefixed entries, linked paths, node_modules and __pycache__ are skipped.
+- Browse one directory at a time. Filter by filename or use the up arrow to return to the parent. Image-only folders open as a thumbnail grid. In mixed folders, expand Images or search by name. Use List for filenames and hover for the full name. Dot-prefixed entries, linked paths, node_modules and __pycache__ are skipped.
 - **New note** (Ctrl+N) starts a Markdown draft in the current directory. Enter a filename or let the first heading or line supply it. Press Ctrl+S to write the file. Folder notes use explicit saves.
 - Edit UTF-8 Markdown and TXT in place. Preview PDF, HTML and common images. Markdown supports relative PNG, JPEG, WebP and GIF images within the project.
 - The listing refreshes on focus. **More → Reload from disk** reads the current file again. If the file changed outside the app, **Save a copy** prepares a separate Markdown draft. Press Ctrl+S to save it.

@@ -1247,7 +1247,51 @@ button.active {
 .folder-location { display: flex; gap: 6px; align-items: center; }
 .folder-location span, .folder-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-location button { width: 28px; margin: 0; padding: 4px; }
-.sidebar .folder-list { gap: 2px; }
+.sidebar:is(aside, dialog[open]):has(.folder-contents) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+}
+.sidebar:has(.folder-contents) > :not(.folder-contents) { flex-shrink: 0; }
+.sidebar:has(.folder-contents) h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drawer:has(.folder-contents) .drawer-close { position: absolute; right: 12px; top: 10px; }
+.drawer:has(.folder-contents) .back-projects { align-self: flex-start; }
+.folder-contents { scroll-padding-top: 38px; flex: 1; min-height: 0; overflow: auto; margin-top: 8px; scrollbar-width: thin; }
+.sidebar .folder-list { margin: 0; gap: 2px; }
+.image-group {
+  display: flex;
+  position: sticky;
+  top: 0;
+  background: var(--sidebar-bg);
+  align-items: center;
+  padding-block: 4px;
+  gap: 4px;
+}
+.image-group button { margin: 0; padding: 5px; font-size: 12px; }
+.image-group button:first-child { background: transparent; border: 0; text-align: left; font-weight: 600; }
+.image-group button:last-child:not(:first-child) { width: auto; }
+.sidebar .image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+  gap: 6px;
+  padding-right: 3px;
+}
+.sidebar .folder-list.image-grid button { padding: 4px; font-size: 11px; text-align: center; }
+.thumbnail {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  margin-bottom: 4px;
+  color: var(--muted);
+}
+.thumbnail img { width: 100%; height: 100%; min-height: 0; min-width: 0; object-fit: contain; }
+.folder-contents .folder-list button[aria-current] { box-shadow: inset 0 0 0 1px var(--accent); }
+
 .folder-list li { min-width: 0; }
 .sidebar .folder-list button {
   display: block;
