@@ -33,7 +33,7 @@ export function TreeIcon({ type }: { type: keyof typeof icons }) {
     aria-hidden="true">{icons[type]}</svg>;
 }
 
-function iconFor(entry: FolderEntry) {
+export function iconFor(entry: FolderEntry) {
   if (entry.directory) return "arrow";
   if (/\.(md|markdown)$/i.test(entry.name)) return "markdown";
   if (/\.html?$/i.test(entry.name)) return "html";

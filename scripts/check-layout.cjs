@@ -54,6 +54,7 @@ async function verify(win, restore) {
     await viewport(1280, 720);
     assert.equal(await run(() => document.querySelector("aside").offsetWidth), 360);
     console.log("Restored window and sidebar");
+    await verifyTabs(run);
     return;
   }
 
@@ -143,4 +144,47 @@ async function verify(win, restore) {
   console.log("Mixed Markdown and HTML preview OK");
   wc.disableDeviceEmulation();
   win.setSize(850, 560);
+}
+
+async function verifyTabs(run) {
+  const folder = path.join(process.env.INOTEBOOK_CHECK_DIR, "documents");
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, "main.md"), "Paragraph\n\n".repeat(140));
+  fs.writeFileSync(path.join(folder, "reference.md"), "# Reference");
+  require("electron").dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
+  await run(async () => {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    async function click(selector, label) {
+      for (let n = 0; n < 50; n++) {
+        const element = [...document.querySelectorAll(selector)].find(e => !e.disabled && (!label || e.textContent === label));
+        if (element) { element.click(); await wait(50); return; }
+        await wait(50);
+      }
+      throw Error("Missing " + (label || selector));
+    }
+    await click(".back-projects");
+    await click("button", "Open Folder");
+    await click(".file-tree button", "main.md");
+    await click(".view-modes button", "Split");
+    const editor = document.querySelector("textarea");
+    editor.focus();
+    document.execCommand("insertText", false, "Draft ");
+    await wait(80);
+    editor.setSelectionRange(400, 410);
+    editor.scrollTop = 430;
+    const top = editor.scrollTop;
+    await click(".file-tree button", "reference.md");
+    await click(".file-tree button", "reference.md");
+    if (document.querySelectorAll(".file-tab").length !== 2) throw Error("Duplicate tabs");
+    await click(".current-tab .tab-close");
+    if (!editor.offsetHeight || editor.selectionStart !== 400 || editor.selectionEnd !== 410 ||
+        !top || editor.scrollTop !== top || !editor.value.includes("Draft ") || !document.querySelector(".current-tab .unsaved")) {
+      throw Error("Editing state lost after returning to tab");
+    }
+    await click(".main-bar button", "Save *");
+    for (let n = 0; n < 50 && document.querySelector(".unsaved"); n++) await wait(50);
+  });
+  assert(fs.readFileSync(path.join(folder, "main.md"), "utf8").includes("Draft "));
+  assert.equal(fs.readFileSync(path.join(folder, "reference.md"), "utf8"), "# Reference");
+  console.log("Folder tabs and editing state OK");
 }
