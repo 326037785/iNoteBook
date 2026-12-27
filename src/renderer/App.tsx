@@ -1,12 +1,14 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import PdfSourceViewer from "./components/PdfSourceViewer";
-import RichPreview from "./components/RichPreview";
+import HtmlPreview, { htmlDocument } from "./components/HtmlPreview";
+import { pasteMarkdown } from "./markdown";
+import RichPreview, { type MarkdownMode } from "./components/RichPreview";
 import type { NoteRecord, NoteSummary, ProjectSummary, SourceRecord, SourceSummary } from "../types/note";
 
 type ExportFormat = "md" | "txt" | "html" | "pdf";
-type ImportExtension = "md" | "txt" | "pdf";
+type ImportExtension = "html" | "htm" | "md" | "txt" | "pdf";
 type NotesView = "all" | "favorites" | "pinned";
-type SourceFilter = "all" | "md" | "txt" | "pdf";
+type SourceFilter = "html" | "all" | "md" | "txt" | "pdf";
 type ThemeName = "paper" | "light" | "mint" | "dark";
 type ActiveKind = "draft-note" | "note" | "source";
 
@@ -64,6 +66,7 @@ declare global {
         title: string;
         content: string;
         format: ExportFormat;
+        htmlSource?: string;
         renderedHtml?: string;
       }) => Promise<{ exported: boolean; filePath?: string }>;
       writeSourceFile: (payload: { filePath: string; content: string }) => Promise<{ ok: boolean; error?: string }>;
@@ -132,6 +135,9 @@ function sourceTypeFromPath(filePath: string | null) {
 
 function sourceProfileFor(sourceType: string | null | undefined) {
   const normalized = (sourceType || "source").toLowerCase();
+  if (normalized === "html") {
+    return { kind: "html", label: "HTML Snapshot", hint: "Self-contained page. Switch to source to search or select markup." };
+  }
   if (normalized === "pdf") {
     return {
       kind: "pdf",
@@ -254,7 +260,8 @@ function App() {
   const [isPinned, setIsPinned] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
 
-  const [mdViewMode, setMdViewMode] = useState<"edit" | "render" | "split">("edit");
+  const [markdownMode, setMarkdownMode] = useState<MarkdownMode>("enhanced");
+  const [mdViewMode, setMdViewMode] = useState<"edit" | "render" | "split" | "html">("edit");
   const [sourceQuery, setSourceQuery] = useState("");
   const [selectedSnippet, setSelectedSnippet] = useState("");
   const [contextLineCount, setContextLineCount] = useState(2);
@@ -380,6 +387,15 @@ function App() {
     setImportHistory(historyResult);
   }
 
+  function canLeaveEditor() {
+    return !isDirty || window.confirm("Discard unsaved changes? Cancel to keep editing and save.");
+  }
+
+  function togglePreview() {
+    const page = /^\s*(?:<!doctype\s+html\b|<html\b)/i.test(content);
+    setMdViewMode((current) => current === "render" || current === "html" ? "edit" : page ? "html" : "render");
+  }
+
   function startNewNote(seed = "") {
     setActiveKind("draft-note");
     setActiveNoteId(null);
@@ -401,6 +417,7 @@ function App() {
   }
 
   function switchProject(projectId: number) {
+    if (!canLeaveEditor()) return;
     setActiveProjectId(projectId);
     startNewNote("");
     setSearchInput("");
@@ -421,6 +438,7 @@ function App() {
     }
 
     setActiveKind("note");
+    setIsDirty(false);
     setActiveNoteId(note.id);
     setActiveSourceId(null);
     setLinkedSourceId(note.linkedSourceId ?? null);
@@ -449,6 +467,7 @@ function App() {
       return;
     }
 
+    setIsDirty(false);
     setActiveKind("source");
     setActiveSourceId(source.id);
     setActiveNoteId(null);
@@ -463,7 +482,7 @@ function App() {
     setNoteVersions([]);
     setSelectedVersionId(null);
     setSelectedSnippet("");
-    setMdViewMode("render");
+    setMdViewMode(source.sourceType === "html" ? "html" : "render");
     setShowPdfTextLayer(false);
   }
 
@@ -503,7 +522,9 @@ function App() {
     setIsDirty(false);
     setStatus("Saved");
     await refreshWorkspace();
-    await loadNote(result.id);
+    const versions = await window.iNoteBook.listNoteVersions(result.id);
+    setNoteVersions(versions);
+    setSelectedVersionId(versions[0]?.id ?? null);
   }
 
   async function saveBackToSourceFile() {
@@ -587,9 +608,11 @@ function App() {
       return;
     }
 
+    if (!canLeaveEditor()) return;
     const project = await window.iNoteBook.createProject({ title: titleValue });
     setNewProjectTitle("");
     setActiveProjectId(project.id);
+    startNewNote("");
     setProjectManagerOpen(false);
     setStatus("Project created");
     await refreshProjects();
@@ -803,6 +826,7 @@ function App() {
       title: title.trim(),
       content,
       format: exportFormat,
+      htmlSource: mdViewMode === "html" && exportFormat === "html" ? htmlDocument(content) : undefined,
       renderedHtml
     });
     setStatus(result.exported ? `Exported to ${result.filePath}` : "Export canceled");
@@ -879,7 +903,7 @@ function App() {
 
       if (event.key === "Enter" && isNoteActive) {
         event.preventDefault();
-        setMdViewMode((current) => (current === "render" ? "edit" : "render"));
+        togglePreview();
       }
 
       if (event.shiftKey && event.key.toLowerCase() === "s" && isNoteActive && sourcePath) {
@@ -1004,7 +1028,7 @@ function App() {
             placeholder="Filter sources"
           />
           <div className="source-filter">
-            {(["all", "md", "txt", "pdf"] as SourceFilter[]).map((filter) => (
+            {(["all", "md", "txt", "pdf", "html"] as SourceFilter[]).map((filter) => (
               <button
                 key={filter}
                 className={sourceFilter === filter ? "active" : ""}
@@ -1021,7 +1045,7 @@ function App() {
               filteredSources.map((source) => (
               <li key={source.id}>
                 <div className={`source-list-item ${activeKind === "source" && source.id === activeSourceId ? "active" : ""}`}>
-                  <button className="source-title-button" onClick={() => loadSource(source.id)}>
+                  <button className="source-title-button" onClick={() => { if (canLeaveEditor()) void loadSource(source.id); }}>
                     <span className="source-title-line">
                       <span className={`note-type-badge source-type-${source.sourceType}`}>{source.sourceType}</span>
                       <span className="source-title-text">{source.title}</span>
@@ -1057,7 +1081,7 @@ function App() {
             <button className={notesView === "favorites" ? "active" : ""} onClick={() => setNotesView("favorites")}>Fav</button>
             <button className={notesView === "pinned" ? "active" : ""} onClick={() => setNotesView("pinned")}>Pin</button>
           </div>
-          <button className="new-note-btn" onClick={() => startNewNote("")}>+ New Markdown note</button>
+          <button className="new-note-btn" onClick={() => { if (canLeaveEditor()) startNewNote(""); }}>+ New Markdown note</button>
           <ul>
             {filteredNotes.length === 0 ? (
               <li className="sidebar-empty">No matching note.</li>
@@ -1065,7 +1089,7 @@ function App() {
               filteredNotes.map((note) => (
               <li key={note.id}>
                 <div className={`note-list-item ${activeKind === "note" && note.id === activeNoteId ? "active" : ""}`}>
-                  <button className="note-title-button" onClick={() => loadNote(note.id)}>
+                  <button className="note-title-button" onClick={() => { if (canLeaveEditor()) void loadNote(note.id); }}>
                     <span className="note-title-line">
                       {note.isPinned ? <span className="note-flag">📌</span> : null}
                       {note.isFavorite ? <span className="note-flag fav">♥</span> : null}
@@ -1110,8 +1134,8 @@ function App() {
             <span className="compact-status">{compactStatus}</span>
             {isNoteActive ? (
               <>
-                <button onClick={() => setMdViewMode((current) => (current === "render" ? "edit" : "render"))}>
-                  {mdViewMode === "render" ? "Edit" : "Render"}
+                <button onClick={togglePreview}>
+                  {mdViewMode === "render" || mdViewMode === "html" ? "Edit" : "Render"}
                 </button>
                 <button onClick={saveCurrentNote}>Save</button>
               </>
@@ -1254,14 +1278,35 @@ function App() {
             <span className="content-mode-hint">
               {isSourceActive ? sourceProfile.hint : "Ctrl+S save · Ctrl+Enter render · Ctrl+B bold · Ctrl+I italic · Ctrl+K link"}
             </span>
+            {isNoteActive || sourceProfile.kind === "md" ? (
+              <select aria-label="Preview format" value={mdViewMode === "html" ? "html" : markdownMode}
+                onChange={(event) => {
+                  const mode = event.target.value;
+                  if (mode === "html") setMdViewMode("html");
+                  else {
+                    setMarkdownMode(mode as MarkdownMode);
+                    if (mdViewMode !== "split") setMdViewMode("render");
+                  }
+                }}>
+                <option value="enhanced">Markdown + Math + Mermaid</option>
+                <option value="gfm">GitHub Markdown</option>
+                <option value="commonmark">CommonMark</option>
+                {isNoteActive && <option value="html">HTML preview</option>}
+              </select>
+            ) : null}
             {isSourceActive ? <span className="source-stat">{sourceStats}</span> : null}
           </div>
+          {isSourceActive && sourceProfile.kind === "html" ? (
+            <button onClick={() => setMdViewMode(mdViewMode === "html" ? "edit" : "html")}>
+              {mdViewMode === "html" ? "View source" : "HTML preview"}
+            </button>
+          ) : null}
           {isNoteActive ? (
             <button
-              className={`content-render-toggle ${mdViewMode === "render" ? "active" : ""}`}
-              onClick={() => setMdViewMode((current) => (current === "render" ? "edit" : "render"))}
+              className={`content-render-toggle ${mdViewMode === "render" || mdViewMode === "html" ? "active" : ""}`}
+              onClick={togglePreview}
             >
-              {mdViewMode === "render" ? "Edit" : "Render"}
+              {mdViewMode === "render" || mdViewMode === "html" ? "Edit" : "Render"}
             </button>
           ) : (
             <div className="browse-tools">
@@ -1310,7 +1355,9 @@ function App() {
         ) : null}
 
         <section className={`panes ${mdViewMode === "split" && isNoteActive ? "split" : ""}`}>
-          {isSourceActive ? (
+          {mdViewMode === "html" ? (
+            <HtmlPreview key={activeSourceId ?? "note"} html={isSourceActive ? content : htmlDocument(content)} />
+          ) : isSourceActive ? (
             isPdfSource ? (
               <div className={`pdf-source-layout ${showPdfTextLayer ? "with-text-layer" : ""}`}>
                 {activeSourceId ? (
@@ -1332,7 +1379,7 @@ function App() {
                 <article className={`plain-preview source-reader source-reader-${sourceProfile.kind}`} ref={sourceReaderRef}>
                   <pre>{content || "This source is empty."}</pre>
                 </article>
-                <RichPreview markdown={content} />
+                <RichPreview markdown={content} mode={markdownMode} />
               </div>
             ) : (
               <article className={`plain-preview source-reader source-reader-${sourceProfile.kind}`} ref={sourceReaderRef}>
@@ -1344,21 +1391,23 @@ function App() {
               className="editor single-pane"
               value={content}
               onChange={(event) => { setContent(event.target.value); setIsDirty(true); }}
+              onPaste={pasteMarkdown}
               onKeyDown={handleEditorKeyDown}
               placeholder="Write Markdown here&#10;&#10;Ctrl+B bold · Ctrl+I italic · Ctrl+K link · Ctrl+S save"
             />
           ) : mdViewMode === "render" ? (
-            <RichPreview markdown={content} />
+            <RichPreview markdown={content} mode={markdownMode} />
           ) : (
             <>
               <textarea
                 className="editor"
                 value={content}
                 onChange={(event) => { setContent(event.target.value); setIsDirty(true); }}
+                onPaste={pasteMarkdown}
                 onKeyDown={handleEditorKeyDown}
                 placeholder="Write Markdown here"
               />
-              <RichPreview markdown={content} />
+              <RichPreview markdown={content} mode={markdownMode} />
             </>
           )}
         </section>

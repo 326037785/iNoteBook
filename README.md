@@ -1,8 +1,13 @@
 # iNoteBook
 
-iNoteBook is an Electron desktop wrapper for NotebookLM with a local offline workspace.
+iNoteBook opens a local workspace for projects, sources, and Markdown notes. Workspace → Open NotebookLM opens the online service in a separate window with its own session.
 
-When NotebookLM is reachable, the app can open the online NotebookLM page. When it is not reachable, it opens the local workspace for projects, sources, and Markdown notes.
+## Capture and preview
+
+- Choose **New Markdown note** and paste into the editor. Rich selections convert to editable Markdown, including headings, lists, tables, fenced code and KaTeX with embedded TeX. Use Ctrl+Shift+V for plain text. Save with Ctrl+S.
+- Ctrl+Enter switches between editing and preview. Choose enhanced Markdown for math and Mermaid, GitHub Markdown for tables and tasks, or CommonMark. Split shows the Markdown source and preview together.
+- **Add Sources** imports UTF-8 .html and .htm files as snapshots in SQLite. Use **View source** to inspect markup. A pasted document beginning with an HTML doctype or html tag opens as HTML on Render. Choose **HTML preview** manually for a fragment or a single fenced html block. Export as HTML from this view to keep the page source.
+- HTML opens in a sandboxed Chromium frame. Enable **Run scripts** only for trusted interactive lessons. Use self-contained pages with embedded styles, scripts and images. Remote dependencies and sidecar folders are unavailable in preview.
 
 ## Project Structure
 
@@ -40,7 +45,7 @@ Build output is written to `release/`.
 ## Offline Workspace Model
 
 - A project is the main workspace unit.
-- Sources are imported reference files such as PDF, TXT, and MD.
+- Sources are imported reference files such as PDF, TXT, MD, and HTML.
 - User-created notes are Markdown-only.
 - Notes may link back to sources.
 - PDF sources are displayed as PDF documents; extracted text is used as a search and note-generation layer.

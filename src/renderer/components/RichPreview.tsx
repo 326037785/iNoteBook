@@ -1,11 +1,16 @@
-import { useEffect, useMemo, useRef } from "react";
+import { isValidElement, useEffect, useMemo, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
+import { mathDelimiters } from "../markdown";
+
+export type MarkdownMode = "enhanced" | "gfm" | "commonmark";
+
 type RichPreviewProps = {
+  mode: MarkdownMode;
   markdown: string;
 };
 
@@ -46,31 +51,23 @@ function MermaidBlock({ chart }: MermaidBlockProps) {
   return <div className="mermaid-panel" ref={ref} />;
 }
 
-function RichPreview({ markdown }: RichPreviewProps) {
+function RichPreview({ markdown, mode }: RichPreviewProps) {
+  const enhanced = mode === "enhanced";
   return (
     <article className="preview markdown-body">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex, rehypeHighlight]}
+        remarkPlugins={enhanced ? [remarkGfm, remarkMath] : mode === "gfm" ? [remarkGfm] : []}
+        rehypePlugins={enhanced ? [rehypeKatex, rehypeHighlight] : [rehypeHighlight]}
         components={{
-          code(props) {
-            const { className, children } = props;
-            const text = String(children ?? "");
-            const lang = className?.replace("language-", "") || "";
-
-            if (lang === "mermaid") {
-              return <MermaidBlock chart={text} />;
+          pre({ children }) {
+            if (enhanced && isValidElement(children) && children.props.className?.split(" ").includes("language-mermaid")) {
+              return <MermaidBlock chart={String(children.props.children).trim()} />;
             }
-
-            return (
-              <pre>
-                <code className={className}>{children}</code>
-              </pre>
-            );
+            return <pre>{children}</pre>;
           }
         }}
       >
-        {markdown}
+        {enhanced ? mathDelimiters(markdown) : markdown}
       </ReactMarkdown>
     </article>
   );

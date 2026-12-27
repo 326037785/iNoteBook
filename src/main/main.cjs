@@ -1,5 +1,5 @@
 const { app, BrowserWindow, ipcMain, session, Menu, shell, dialog } = require("electron");
-const dns = require("node:dns");
+const { pathToFileURL } = require("node:url");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { PDFParse } = require("pdf-parse");
@@ -32,7 +32,18 @@ const SESSION_PARTITION = "persist:notebooklm";
 const DEFAULT_PROXY = process.env.INOTEBOOK_PROXY || "http://127.0.0.1:7890";
 
 let mainWindow;
+let notebookWindow;
+const htmlImporter = {
+  sourceType: "html",
+  dialogLabel: "HTML",
+  async extract(filePath) {
+    return fs.readFile(filePath, "utf8");
+  },
+  title: getBaseTitle
+};
 const SOURCE_IMPORTERS = {
+  ".html": { ...htmlImporter, dialogExtension: "html" },
+  ".htm": { ...htmlImporter, dialogExtension: "htm" },
   ".md": {
     sourceType: "md",
     dialogLabel: "Markdown",
@@ -291,7 +302,7 @@ async function exportCurrentNote(payload) {
 
   const htmlDocument = buildExportHtml(title, payload.renderedHtml ?? "", content);
   if (extension === "html") {
-    await fs.writeFile(savePath.filePath, htmlDocument, "utf8");
+    await fs.writeFile(savePath.filePath, payload.htmlSource ?? htmlDocument, "utf8");
     return { exported: true, filePath: savePath.filePath };
   }
 
@@ -385,23 +396,13 @@ async function getSourcePdfData(sourceId) {
   }
 }
 
-async function isNotebookReachable() {
-  return new Promise((resolve) => {
-    const timeout = setTimeout(() => resolve(false), 2500);
-    dns.lookup("notebooklm.google.com", (error) => {
-      clearTimeout(timeout);
-      resolve(!error);
-    });
-  });
-}
-
 function getOfflineUrl() {
   if (process.env.VITE_DEV_SERVER_URL) {
     return `${process.env.VITE_DEV_SERVER_URL}?mode=offline`;
   }
 
   const rendererPath = path.join(app.getAppPath(), "dist", "index.html");
-  return `file://${rendererPath}?mode=offline`;
+  return `${pathToFileURL(rendererPath).href}?mode=offline`;
 }
 
 async function createWindow() {
@@ -416,7 +417,6 @@ async function createWindow() {
     backgroundColor: "#10161f",
     icon: iconPath,
     webPreferences: {
-      partition: SESSION_PARTITION,
       preload: path.join(__dirname, "preload.cjs"),
       nodeIntegration: false,
       contextIsolation: true,
@@ -425,10 +425,31 @@ async function createWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
 
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+  });
+  mainWindow.webContents.on("will-frame-navigate", (event) => {
+    if (!event.isMainFrame && !["about:srcdoc", "about:blank"].includes(event.url)) event.preventDefault();
+  });
+  mainWindow.on("closed", () => { mainWindow = null; });
+  await mainWindow.loadURL(getOfflineUrl());
+}
+
+async function openNotebook() {
+  if (notebookWindow) {
+    notebookWindow.focus();
+    return;
+  }
+  notebookWindow = new BrowserWindow({
+    width: 1280, height: 850,
+    webPreferences: { partition: SESSION_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false }
+  });
+  notebookWindow.on("closed", () => { notebookWindow = null; });
   const persistentSession = session.fromPartition(SESSION_PARTITION);
   try {
     await persistentSession.setProxy({
@@ -439,14 +460,7 @@ async function createWindow() {
     console.error("[proxy] failed to apply proxy settings", error);
   }
 
-  const online = await isNotebookReachable();
-
-  if (online) {
-    await mainWindow.loadURL(NOTEBOOKLM_URL);
-  } else {
-    const offlineUrl = getOfflineUrl();
-    await mainWindow.loadURL(offlineUrl);
-  }
+  if (notebookWindow) await notebookWindow.loadURL(NOTEBOOKLM_URL);
 }
 
 function registerIpcHandlers() {
@@ -490,20 +504,13 @@ function buildMenu() {
         {
           label: "Open Offline Workspace",
           click: async () => {
-            if (!mainWindow) {
-              return;
-            }
-            await mainWindow.loadURL(getOfflineUrl());
+            if (mainWindow) mainWindow.focus();
+            else await createWindow();
           }
         },
         {
           label: "Open NotebookLM",
-          click: async () => {
-            if (!mainWindow) {
-              return;
-            }
-            await mainWindow.loadURL(NOTEBOOKLM_URL);
-          }
+          click: () => openNotebook().catch((error) => console.error("[notebook]", error))
         },
         { type: "separator" },
         { role: "reload" },
