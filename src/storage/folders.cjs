@@ -158,9 +158,17 @@ function folderStore(userData) {
       try { await fs.mkdir(path.join(parent, "assets")); }
       catch (error) { if (error.code !== "EEXIST") throw error; }
       const dest = await resolve(root, dir ? dir + "/assets" : "assets", true);
-      const name = randomUUID() + "." + ext;
-      await fs.writeFile(path.join(dest, name), Buffer.from(bytes), { flag: "wx" });
-      return "assets/" + name;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const name = randomUUID() + "." + ext;
+        try {
+          // Exclusive creation also protects simultaneous pastes from overwriting files.
+          await fs.writeFile(path.join(dest, name), Buffer.from(bytes), { flag: "wx" });
+          return "assets/" + name;
+        } catch (error) {
+          if (error.code !== "EEXIST") throw error;
+        }
+      }
+      throw new Error("Could not create a unique image filename. Please paste again.");
     },
     rename: (root, relative, name) => serialize(async () => {
       const file = await resolve(root, relative);

@@ -221,7 +221,7 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     el.hidden = hidden;
   }
 
-  async function insert(tab: FileTab, el: HTMLTextAreaElement, images: File[]) {
+  async function insert(tab: FileTab, el: HTMLTextAreaElement, images: File[], pastedText = "") {
     const start = el.selectionStart, end = el.selectionEnd;
     const links: string[] = [];
     setBusy(true);
@@ -234,7 +234,7 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     } catch (err) { failure = message(err); }
     setBusy(false);
     refresh();
-    if (links.length) replaceSelection(el, start, end, links.join("\n"));
+    if (links.length || pastedText) replaceSelection(el, start, end, [pastedText, ...links].filter(Boolean).join("\n"));
     setStatus(failure || "Image saved to assets/");
   }
 

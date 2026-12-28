@@ -5,6 +5,43 @@ const path = require("node:path");
 const os = require("node:os");
 const { folderStore } = require("../src/storage/folders.cjs");
 
+test("Image pastes keep separate files and retry occupied names without overwriting", async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "inotebook-images-"));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const store = folderStore(base);
+  const root = await store.register(base, "project");
+  await fs.mkdir(path.join(root, "notes"));
+  const bytes = Uint8Array.of(1, 2, 3).buffer;
+  const names = await Promise.all(Array.from({ length: 5 }, () => store.asset(root, "notes", bytes, "image/png")));
+  assert.equal(new Set(names).size, 5);
+  for (const name of names) assert.deepEqual((await store.read(root, "notes/" + name)).data, bytes);
+
+  const write = fs.writeFile;
+  let occupied;
+  const mocked = t.mock.method(fs, "writeFile", async (file, data, options) => {
+    if (!occupied) {
+      occupied = file;
+      await write(file, "existing image", { flag: "wx" });
+    }
+    return write(file, data, options);
+  });
+  const retried = await store.asset(root, "notes", bytes, "image/png");
+  assert.equal(mocked.mock.callCount(), 2);
+  assert.equal(await fs.readFile(occupied, "utf8"), "existing image");
+  assert.deepEqual((await store.read(root, "notes/" + retried)).data, bytes);
+  mocked.mock.restore();
+
+  const repeated = t.mock.method(fs, "writeFile", async () => { throw Object.assign(new Error("occupied"), { code: "EEXIST" }); });
+  await assert.rejects(store.asset(root, "notes", bytes, "image/png"), /unique image filename/);
+  assert.equal(repeated.mock.callCount(), 5);
+  repeated.mock.restore();
+
+  const denied = t.mock.method(fs, "writeFile", async () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); });
+  await assert.rejects(store.asset(root, "notes", bytes, "image/png"), { code: "EACCES" });
+  assert.equal(denied.mock.callCount(), 1);
+  denied.mock.restore();
+});
+
 test("Folder projects keep originals on disk and protect conflicting edits", async t => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), "inotebook-folders-"));
   t.after(() => fs.rm(base, { recursive: true, force: true }));

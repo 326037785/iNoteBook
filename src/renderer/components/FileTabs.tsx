@@ -115,7 +115,7 @@ function ImageViewer({ root, tab }: { root: string; tab: FileTab }) {
 export const FilePane = memo(function FilePane({ tab, root, active, side, busy, change, insert, swap, dismiss }: {
   tab: FileTab; root: string; active: boolean; side: boolean; busy: boolean;
   change: (id: number, text: string) => void;
-  insert: (tab: FileTab, el: HTMLTextAreaElement, images: File[]) => void;
+  insert: (tab: FileTab, el: HTMLTextAreaElement, images: File[], text?: string) => void;
   swap: () => void; dismiss: () => void;
 }) {
   const { path, file, text, view, mode, draftDir } = tab;
@@ -162,9 +162,15 @@ export const FilePane = memo(function FilePane({ tab, root, active, side, busy, 
               onChange={event => change(tab.id, event.target.value)}
               onPaste={event => {
                 if (!editable || busy) return;
-                const files = images(event.clipboardData.files);
-                if (files.length && !event.clipboardData.getData("text/plain")) {
-                  event.preventDefault(); insert(tab, event.currentTarget, files);
+                let files = images(event.clipboardData.files);
+                if (!files.length) {
+                  files = Array.from(event.clipboardData.items)
+                    .map(item => item.kind === "file" ? item.getAsFile() : null)
+                    .filter((file): file is File => !!file && /^image\/(png|jpeg|gif|webp)$/.test(file.type));
+                }
+                if (files.length) {
+                  event.preventDefault();
+                  insert(tab, event.currentTarget, files, event.clipboardData.getData("text/plain"));
                 } else pasteMarkdown(event);
               }}
               onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
