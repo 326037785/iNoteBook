@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("iNoteBook", {
   folders: {
+    trashMany: (root, files, dirty) => ipcRenderer.invoke("folders:trashMany", root, files, dirty),
+    undoTrash: root => ipcRenderer.invoke("folders:undoTrash", root),
+    canUndoTrash: root => ipcRenderer.invoke("folders:canUndoTrash", root),
     list: () => ipcRenderer.invoke("folders:list"),
     choose: title => ipcRenderer.invoke("folders:choose", title),
     forget: root => ipcRenderer.invoke("folders:forget", root),

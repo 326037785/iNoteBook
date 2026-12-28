@@ -89,7 +89,12 @@ function folderStore(userData) {
     if (!(await list()).includes(root)) throw new Error("Open this folder first");
     return resolveEntry(root, relative, directory);
   }
+  const deleted = require("./file-trash.cjs").fileTrash(userData, resolve, stamp);
   return {
+    canUndoTrash: root => deleted.canUndo(root),
+    trashMany: (root, paths, confirm, move) => serialize(() => deleted.trash(root, paths, confirm, move)),
+    undoTrash: root => serialize(() => deleted.undo(root)),
+    dispose: () => serialize(() => deleted.dispose()),
     list,
     register: (parent, title) => serialize(async () => {
       const roots = await list();

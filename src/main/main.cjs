@@ -454,7 +454,23 @@ async function openNotebook() {
 
 function registerIpcHandlers() {
   const folders = require("../storage/folders.cjs").folderStore(app.getPath("userData"));
+  app.once("will-quit", event => {
+    event.preventDefault();
+    folders.dispose().catch(error => console.error("[file undo cleanup]", error)).finally(() => app.quit());
+  });
   const folderActions = {
+    canUndoTrash: folders.canUndoTrash,
+    undoTrash: folders.undoTrash,
+    trashMany: (root, paths, dirty = []) => folders.trashMany(root, paths, async files => {
+      const result = await dialog.showMessageBox(mainWindow, {
+        type: "warning", title: files.length === 1 ? "Delete file" : "Delete files",
+        message: files.length === 1 ? "Move this file to the Recycle Bin?" : `Move these ${files.length} files to the Recycle Bin?`,
+        detail: files.join("\n") + (dirty.length ? "\n\nUnsaved changes in these tabs will be discarded:\n" + dirty.join("\n") : "") +
+          "\n\nUndo deletion from the navigation pane during this session.",
+        buttons: ["Cancel", "Move to Recycle Bin"], cancelId: 0, defaultId: 0, noLink: true
+      });
+      return result.response === 1;
+    }, file => shell.trashItem(file)),
     list: folders.list,
     entries: folders.entries,
     forget: folders.forget,

@@ -220,8 +220,9 @@ async function verify(win, restore) {
 }
 
 async function verifyTabs(run, pdf) {
-  const folder = path.join(process.env.INOTEBOOK_CHECK_DIR, "documents");
+  let folder = path.join(process.env.INOTEBOOK_CHECK_DIR, "documents");
   fs.mkdirSync(folder);
+  folder = fs.realpathSync.native(folder);
   fs.writeFileSync(path.join(folder, "preview.pdf"), pdf);
   fs.writeFileSync(path.join(folder, "main.md"), "Paragraph\n\n".repeat(140));
   fs.writeFileSync(path.join(folder, "reference.md"), "# Reference");

@@ -5,7 +5,11 @@ export type FolderFile =
 
 export type Hit = { path: string; line?: number; snippet?: string };
 export type PdfChunk = { data: ArrayBuffer; size: number; version: string };
+export type TrashResult = { paths: string[]; error?: string; canUndo: boolean };
 export type FolderApi = {
+  trashMany: (root: string, paths: string[], dirty: string[]) => Promise<TrashResult>;
+  undoTrash: (root: string) => Promise<TrashResult>;
+  canUndoTrash: (root: string) => Promise<boolean>;
   rename: (root: string, path: string, name: string) => Promise<string>;
   trash: (root: string, path: string, dirty: boolean) => Promise<boolean>;
   pdf: (root: string, path: string, begin: number, end: number, version?: string) => Promise<PdfChunk>;

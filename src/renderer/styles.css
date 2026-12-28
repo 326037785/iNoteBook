@@ -1347,6 +1347,9 @@ button.active {
 .sidebar .file-tree button[data-current-folder] { box-shadow: inset 0 0 0 1px var(--accent); }
 .sidebar .tree-heading button:hover, .sidebar .file-tree button:hover { background: var(--panel-2); }
 .sidebar .file-tree button[aria-current] { background: var(--accent-soft); color: var(--accent-strong); }
+.sidebar .file-tree button[aria-pressed=true] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.file-selection-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.sidebar .file-selection-actions button { padding: 4px 6px; font-size: 12px; }
 .sidebar .file-tree button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .file-tree button[aria-expanded=true] .icon-arrow { transform: rotate(90deg); }
 .tree-icon { flex: none; }

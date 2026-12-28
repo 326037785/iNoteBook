@@ -5,6 +5,70 @@ const path = require("node:path");
 const os = require("node:os");
 const { folderStore } = require("../src/storage/folders.cjs");
 
+test("Batch deletion is cancellable, undoable and never overwrites replacement files", async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "inotebook-trash-"));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const store = folderStore(base);
+  const root = await store.register(base, "project");
+  await fs.mkdir(path.join(root, "assets"));
+  const paths = Array.from({ length: 5 }, (_, i) => `assets/${i}.png`);
+  for (const file of paths) await fs.writeFile(path.join(root, file), file);
+  const bin = path.join(base, "bin");
+  await fs.mkdir(bin);
+  const move = file => fs.rename(file, path.join(bin, path.basename(file)));
+  const yes = async () => true;
+  assert.deepEqual((await store.trashMany(root, paths, async () => false, move)).paths, []);
+  assert.equal(store.canUndoTrash(root), false);
+  await assert.rejects(store.trashMany(root, [paths[0], "../folders.json"], yes, move));
+  await assert.rejects(store.trashMany(root, ["assets"], yes, move));
+  assert.equal((await fs.readdir(path.join(root, "assets"))).length, 5);
+  await assert.rejects(store.trashMany(root, paths, async () => {
+    await fs.writeFile(path.join(root, paths[4]), "changed");
+    return true;
+  }, move), /changed/);
+  assert.equal((await fs.readdir(bin)).length, 0);
+  await fs.writeFile(path.join(root, paths[4]), paths[4]);
+
+  const deleted = await store.trashMany(root, [...paths, paths[0]], yes, move);
+  assert.deepEqual(deleted.paths, paths);
+  assert.equal(deleted.canUndo, true);
+  assert.deepEqual(await fs.readdir(path.join(root, "assets")), []);
+  await fs.writeFile(path.join(root, paths[0]), "replacement");
+  const restored = await store.undoTrash(root);
+  assert.deepEqual(restored.paths, paths.slice(1));
+  assert.match(restored.error, /already exists/);
+  assert.equal(restored.canUndo, true);
+  assert.equal(await fs.readFile(path.join(root, paths[0]), "utf8"), "replacement");
+  await fs.rename(path.join(root, paths[0]), path.join(base, "replacement.png"));
+  assert.deepEqual((await store.undoTrash(root)).paths, [paths[0]]);
+  assert.equal(store.canUndoTrash(root), false);
+  for (const file of paths) assert.equal(await fs.readFile(path.join(root, file), "utf8"), file);
+
+  const partial = await store.trashMany(root, paths, yes, async file => {
+    if (file.endsWith("2.png")) throw new Error("file locked");
+    await move(file);
+  });
+  assert.deepEqual(partial.paths, paths.slice(0, 2));
+  assert.match(partial.error, /locked/);
+  assert.equal((await fs.readdir(path.join(root, "assets"))).length, 3);
+  assert.deepEqual((await store.undoTrash(root)).paths, paths.slice(0, 2));
+
+  await store.trashMany(root, [paths[0]], yes, move);
+  await store.trashMany(root, [paths[1]], yes, move);
+  assert.deepEqual((await store.undoTrash(root)).paths, [paths[1]]);
+  assert.deepEqual((await store.undoTrash(root)).paths, [paths[0]]);
+  await store.trashMany(root, [paths[0]], yes, move);
+  await fs.rename(path.join(root, "assets"), path.join(root, "original-assets"));
+  await fs.symlink(bin, path.join(root, "assets"), "junction");
+  const linked = await store.undoTrash(root);
+  assert.equal(linked.paths.length, 0);
+  assert.match(linked.error, /Linked paths/);
+  assert.equal(linked.canUndo, true);
+  await store.dispose();
+  assert.equal(store.canUndoTrash(root), false);
+  assert.equal((await fs.readdir(base)).some(name => name.startsWith("file-undo-")), false);
+});
+
 test("Image pastes keep separate files and retry occupied names without overwriting", async t => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), "inotebook-images-"));
   t.after(() => fs.rm(base, { recursive: true, force: true }));

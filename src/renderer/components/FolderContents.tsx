@@ -9,11 +9,12 @@ type Props = {
   refresh: number;
   query: string;
   selected: string;
+  selection: Set<string>;
+  pick: (event: React.MouseEvent<HTMLButtonElement>, path: string) => void;
   currentDir: string;
   busy: boolean;
   toggle: (dir: string) => void;
   menu: (event: React.MouseEvent, path: string) => void;
-  open: (path: string) => void;
 };
 
 const icons = {
@@ -44,7 +45,7 @@ export function iconFor(entry: FolderEntry) {
 }
 
 export default function FolderContents(props: Props) {
-  const { api, root, dir, expanded, refresh, query, selected, busy, toggle, open } = props;
+  const { api, root, dir, expanded, refresh, query, selected, busy, toggle } = props;
   const [entries, setEntries] = useState<FolderEntry[] | null>(null);
   const [error, setError] = useState("");
 
@@ -76,8 +77,10 @@ export default function FolderContents(props: Props) {
               data-current-folder={entry.directory && props.currentDir === next || undefined}
               aria-expanded={entry.directory ? isOpen : undefined}
               aria-current={selected === next ? "page" : undefined}
+              data-file-path={!entry.directory ? next : undefined}
+              aria-pressed={!entry.directory ? props.selection.has(next) : undefined}
               onContextMenu={event => { if (!entry.directory) props.menu(event, next); }}
-              onClick={() => entry.directory ? toggle(next) : open(next)}>
+              onClick={event => entry.directory ? toggle(next) : props.pick(event, next)}>
               <TreeIcon type={iconFor(entry)} />
               <span>{entry.name}</span>
             </button>

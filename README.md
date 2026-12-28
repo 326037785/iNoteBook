@@ -11,9 +11,11 @@ iNoteBook opens a local workspace for projects, sources, and Markdown notes. Wor
 - Ctrl+P finds files by path, including collapsed folders. Ctrl+Shift+F searches saved Markdown and TXT files. Ctrl+F searches the active text, including edits. Ctrl+O lists Markdown headings. Results show up to 100 matches. Alt+Left and Alt+Right revisit open tabs.
 - Right-click a file or tab to **Copy absolute path** or open a reference beside the active document. **More → Compare with** selects another open tab. Drag the divider to resize, double-click to reset, or use **Swap** to edit the reference. Closing the reference pane keeps the tab open.
 - Choose **Rename…** from a note's context menu to change its SQLite title. In folder projects, right-click a file or saved tab to rename it on disk. The extension stays the same. Existing links in other documents are unchanged.
-- Right-click a saved file in the tree or a tab, or use **More → Delete file…**. The confirmation shows its full path and warns about unsaved changes. Cancel keeps the file and edits. Confirming moves the file to the system trash and closes its tab and reference pane if open. This action only targets a single file.
+- In the file tree, Ctrl+click toggles individual files and Shift+click selects a visible range. Ctrl+Shift+click adds a range. Ctrl+A selects visible files while the tree has focus; collapsed and filtered-out files are excluded. Escape clears the selection.
+- Press Delete, use the selection's delete button, or right-click selected files to move them to the system Recycle Bin after one confirmation. **More → Delete file…** and a tab's context menu target that file alone. Cancel keeps files and edits. Only successfully deleted files have their tabs and reference panes closed; folders are not deleted.
+- Use **Undo deletion**, or Ctrl+Z with focus in the navigation pane, to restore the latest deleted batch for this project. The app retains the latest 20 deletion batches across projects during the current run. Restoration never replaces existing files; resolve a name conflict and retry. Undo restores saved file contents, not discarded tab edits. After quitting, use the system Recycle Bin to restore files.
 - **New note** (Ctrl+N) starts a Markdown draft in the current directory. Enter a filename or let the first heading or line supply it. Press Ctrl+S to write the file. Folder notes use explicit saves.
-- Edit UTF-8 Markdown and TXT in place. Preview PDF, HTML and common images. Markdown supports relative PNG, JPEG, WebP and GIF images within the project.
+- Edit UTF-8 Markdown and TXT in place. Ctrl+Z in the editor undoes text edits, including clearing the note; it does not restore deleted files. Preview PDF, HTML and common images. Markdown supports relative PNG, JPEG, WebP and GIF images within the project.
 - PDF previews load ranges on demand. Select embedded text or use **Find on page** with Enter and Shift+Enter for the next and previous match. Ctrl+F focuses the search box in the active PDF. Pages without a text layer require OCR for text search. Background folder PDFs release their viewer and retain the page and zoom until the tab closes.
 - The listing refreshes on focus. **More → Reload from disk** reads the current file again. If the file changed outside the app, **Save a copy** prepares a separate Markdown draft. Press Ctrl+S to save it.
 
@@ -67,6 +69,7 @@ pnpm run build:win
 The Windows build produces only the portable executable in `release/`. Run `pnpm run build:renderer` followed by `node scripts/check-layout.cjs` to check the responsive workspace in an isolated Electron profile.
 
 Run `node --test scripts/check-folders.cjs` for filesystem checks with a temporary directory.
+Run `node scripts/check-file-actions.cjs` after building the renderer to check multi-selection, batch deletion, and editor and file undo in an isolated Electron profile.
 
 ## SQLite Workspace Model
 

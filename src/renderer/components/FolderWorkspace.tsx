@@ -24,12 +24,15 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
   const [expanded, setExpanded] = useState(new Set<string>());
   const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState("");
+  const [selection, setSelection] = useState(new Set<string>());
+  const selectionAnchor = useRef("");
+  const [canUndoTrash, setCanUndoTrash] = useState(false);
   const [status, setStatus] = useState("");
   const [tabs, setTabs] = useState<FileTab[]>([]);
   const [activeId, setActiveId] = useState(0);
   const [find, setFind] = useState<FindMode>();
   const [renaming, setRenaming] = useState<string>();
-  const [menu, setMenu] = useState<{ x: number; y: number; path: string; id?: number; image?: { url: string; original: string } }>();
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string; id?: number; paths?: string[]; image?: { url: string; original: string } }>();
   const [sideId, setSideId] = useState(0);
   const [ratio, setRatio] = useState(50);
   const [jump, setJump] = useState<{ hit: Hit; term: string; outline: boolean }>();
@@ -64,6 +67,26 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     return () => window.removeEventListener("focus", refresh);
   }, [refresh]);
   useEffect(() => { if (!drawer) setNavigation(false); }, [drawer]);
+  useEffect(() => {
+    let live = true;
+    api.canUndoTrash(root).then(value => { if (live) setCanUndoTrash(value); }).catch(err => setStatus(message(err)));
+    return () => { live = false; };
+  }, [api, root]);
+  useEffect(() => {
+    setSelection(new Set());
+    selectionAnchor.current = "";
+  }, [query, expanded]);
+  useEffect(() => {
+    const element = tree.current;
+    if (!element) return;
+    const observer = new MutationObserver(() => {
+      const visible = new Set(visibleFiles());
+      setSelection(current => [...current].some(path => !visible.has(path))
+        ? new Set([...current].filter(path => visible.has(path))) : current);
+    });
+    observer.observe(element, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [drawer]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (busy || unsaved.length) event.preventDefault();
@@ -111,17 +134,66 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
     removeTab(tab);
   }
 
-  async function trash(next: string) {
-    if (!next || busy) return;
-    const target = tabs.find(t => t.path === next);
+  function visibleFiles() {
+    return Array.from(tree.current?.querySelectorAll<HTMLButtonElement>("[data-file-path]") ?? [])
+      .filter(button => button.getClientRects().length).map(button => button.dataset.filePath!);
+  }
+
+  function pick(event: React.MouseEvent<HTMLButtonElement>, next: string) {
+    const additive = event.ctrlKey || event.metaKey;
+    const visible = visibleFiles();
+    if (event.shiftKey) {
+      const start = visible.indexOf(selectionAnchor.current);
+      const end = visible.indexOf(next);
+      const range = start < 0 ? [next] : visible.slice(Math.min(start, end), Math.max(start, end) + 1);
+      setSelection(new Set([...(additive ? selection : []), ...range]));
+      if (start < 0) selectionAnchor.current = next;
+    } else if (additive) {
+      const selected = new Set(selection);
+      if (selected.has(next)) selected.delete(next); else selected.add(next);
+      setSelection(selected);
+      selectionAnchor.current = next;
+    } else {
+      setSelection(new Set([next]));
+      selectionAnchor.current = next;
+      const button = event.currentTarget;
+      void open(next).then(() => { if (!drawer) requestAnimationFrame(() => button.focus()); });
+    }
+  }
+
+  async function trash(next: string | string[]) {
+    const paths = typeof next === "string" ? [next] : next;
+    if (!paths.length || busy) return;
+    setBusy(true);
+    setMenu(undefined);
+    try {
+      const result = await api.trashMany(root, paths, tabs.filter(t => paths.includes(t.path) && isDirty(t)).map(t => t.path));
+      setCanUndoTrash(result.canUndo);
+      if (!result.paths.length && !result.error) return;
+      const removed = new Set(result.paths);
+      const remaining = tabs.filter(tab => !removed.has(tab.path));
+      setTabs(remaining);
+      recent.current = recent.current.filter(id => remaining.some(tab => tab.id === id));
+      if (!remaining.some(tab => tab.id === sideId) || removed.has(path)) setSideId(0);
+      if (removed.has(path)) setActiveId(recent.current[0] || remaining[0]?.id || 0);
+      setSelection(current => new Set([...current].filter(path => !removed.has(path))));
+      refresh();
+      setStatus((result.paths.length ? `Moved ${result.paths.length} file(s) to Recycle Bin · Undo deletion in navigation` : "") +
+        (result.error ? " · " + result.error : ""));
+    } catch (err) { setStatus(message(err)); }
+    finally { setBusy(false); requestAnimationFrame(() => tree.current?.focus()); }
+  }
+
+  async function undoDeletion() {
+    if (busy || !canUndoTrash) return;
     setBusy(true);
     try {
-      if (!await api.trash(root, next, !!target && isDirty(target))) return;
-      if (target) removeTab(target);
+      const result = await api.undoTrash(root);
+      setCanUndoTrash(result.canUndo);
       refresh();
-      setStatus("Moved to Recycle Bin · " + next);
+      setStatus((result.paths.length ? `Restored ${result.paths.length} file(s)` : "") + (result.error ? " · " + result.error : ""));
     } catch (err) { setStatus(message(err)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); requestAnimationFrame(() => tree.current?.focus()); }
   }
 
   function removeTab(tab: FileTab) {
@@ -260,7 +332,10 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
 
   function context(event: React.MouseEvent, path: string, id?: number) {
     event.preventDefault();
-    if (!busy) setMenu({ path, id, x: Math.min(event.clientX, innerWidth - 218), y: Math.min(event.clientY, innerHeight - 188) });
+    if (busy) return;
+    const paths = id === undefined ? (selection.has(path) ? [...selection] : [path]) : [path];
+    if (id === undefined && !selection.has(path)) { setSelection(new Set([path])); selectionAnchor.current = path; }
+    setMenu({ path, id, paths, x: Math.min(event.clientX, innerWidth - 218), y: Math.min(event.clientY, innerHeight - 188) });
   }
 
   function navigate(direction: "back" | "forward") {
@@ -317,6 +392,22 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (event.isComposing || busy) return;
+      const target = event.target instanceof Element ? event.target : document.activeElement;
+      const editing = !!target?.closest("input, textarea, [contenteditable=true]");
+      const inNavigation = !!target?.closest(".folder-contents, .file-selection-actions") || !!menu?.paths;
+      if (!editing && inNavigation && !find && !renaming) {
+        const command = (event.ctrlKey || event.metaKey) && !event.altKey;
+        if (command && event.key.toLowerCase() === "z" && !event.shiftKey) {
+          event.preventDefault(); setMenu(undefined); if (!event.repeat) void undoDeletion(); return;
+        }
+        if (command && event.key.toLowerCase() === "a") {
+          event.preventDefault(); setSelection(new Set(visibleFiles())); return;
+        }
+        if (event.key === "Delete" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+          event.preventDefault(); if (!event.repeat) void trash(menu?.paths || [...selection]); return;
+        }
+        if (event.key === "Escape") { setSelection(new Set()); setMenu(undefined); return; }
+      }
       if (event.key === "Escape") setMenu(undefined);
       if (event.altKey && !find && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
         event.preventDefault();
@@ -380,9 +471,13 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
         </div>
         <input type="search" className="sidebar-search" placeholder="Filter visible files" value={query}
           onChange={event => { setQuery(event.target.value); if (tree.current) tree.current.scrollTop = 0; }} />
-        <div className="folder-contents" ref={tree}>
+        {(selection.size > 0 || canUndoTrash) && <div className="file-selection-actions">
+          {selection.size > 0 && <button disabled={busy} onClick={() => void trash([...selection])}>Delete {selection.size} file(s)…</button>}
+          {canUndoTrash && <button disabled={busy} title="Undo the latest deletion (Ctrl+Z in navigation)" onClick={() => void undoDeletion()}>Undo deletion</button>}
+        </div>}
+        <div className="folder-contents" ref={tree} tabIndex={0} aria-label="Project files">
           <FolderContents api={api} root={root} dir="" expanded={expanded} refresh={revision} query={query}
-            selected={path} currentDir={dir} busy={busy} toggle={toggle} open={open} menu={context} />
+            selected={path} selection={selection} pick={pick} currentDir={dir} busy={busy} toggle={toggle} menu={context} />
           {query.trim() && <p className="sidebar-empty tree-no-match">No matching files</p>}
         </div>
       </WorkspaceSidebar>
@@ -490,6 +585,8 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
           try {
             const next = await api.rename(root, renaming, name);
             if (target) update(target.id, { path: next });
+            setSelection(current => new Set([...current].map(path => path === renaming ? next : path)));
+            if (selectionAnchor.current === renaming) selectionAnchor.current = next;
             setQuery("");
             refresh();
             setStatus("Renamed · " + next);
@@ -501,6 +598,7 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
         onContextMenu={e => { e.preventDefault(); setMenu(undefined); }}>
         <div className="file-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
           {menu.image ? <button role="menuitem" autoFocus onClick={() => void localize(menu.image!)}>Save image locally</button> : <>
+          {(!menu.paths || menu.paths.length === 1) && <>
           <button role="menuitem" autoFocus disabled={!menu.path} onClick={() => {
             const absolute = root.replace(/[\\/]$/, "") + "\\" + menu.path.replace(/\//g, "\\");
             void navigator.clipboard.writeText(absolute).then(() => setStatus("Path copied"), () => setStatus("Could not copy path"));
@@ -516,7 +614,9 @@ export default function FolderWorkspace({ root, api, theme, onBack }: Props) {
               select(other); setSideId(activeId);
             }}>Move to the side</button>}
           {menu.path && <button role="menuitem" onClick={() => setRenaming(menu.path)}>Rename…</button>}
-          {menu.path && <button className="danger" role="menuitem" onClick={() => void trash(menu.path)}>Delete file…</button>}
+          </>}
+          {menu.path && <button className="danger" role="menuitem" autoFocus={!!menu.paths && menu.paths.length > 1}
+            onClick={() => void trash(menu.paths || menu.path)}>{menu.paths && menu.paths.length > 1 ? `Delete ${menu.paths.length} files…` : "Delete file…"}</button>}
           </>}
         </div>
       </div>}
