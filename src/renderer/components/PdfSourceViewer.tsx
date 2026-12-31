@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import type { PdfChunk } from "../../types/folders";
 
@@ -53,6 +53,16 @@ export default function PdfSourceViewer({ position, sourceId, root, reload, titl
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [pageNumber, setPageNumber] = useState(position?.page ?? 1);
   const [scale, setScale] = useState(position?.scale ?? 1.15);
+  const viewer = useRef<HTMLDivElement>(null);
+  const zoom = useCallback((step: number) => {
+    setScale(current => step === 0 ? 1.15 : Math.max(0.6, Math.min(2.4, +(current + step * 0.15).toFixed(2))));
+  }, []);
+  useEffect(() => {
+    const element = viewer.current!;
+    const onZoom = (event: Event) => zoom((event as CustomEvent<number>).detail);
+    element.addEventListener("pdfzoom", onZoom);
+    return () => element.removeEventListener("pdfzoom", onZoom);
+  }, [zoom]);
   const [status, setStatus] = useState("Loading PDF…");
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<Range[]>([]);
@@ -165,15 +175,15 @@ export default function PdfSourceViewer({ position, sourceId, root, reload, titl
   }, [matches, index]);
 
   return (
-    <div className="pdf-viewer">
+    <div className="pdf-viewer" ref={viewer}>
       <div className="pdf-viewer-toolbar">
         <strong title={title}>{title.split("/").pop()}</strong>
         <button onClick={() => setPageNumber(pageNumber - 1)} disabled={!pdf || pageNumber <= 1}>Prev</button>
         <span>{pageNumber} / {pageCount || "-"}</span>
         <button onClick={() => setPageNumber(pageNumber + 1)} disabled={pageNumber >= pageCount}>Next</button>
-        <button disabled={scale <= 0.6} onClick={() => setScale(Math.max(0.6, +(scale - 0.15).toFixed(2)))}>-</button>
+        <button disabled={scale <= 0.6} onClick={() => zoom(-1)}>-</button>
         <span>{Math.round(scale * 100)}%</span>
-        <button disabled={scale >= 2.4} onClick={() => setScale(Math.min(2.4, +(scale + 0.15).toFixed(2)))}>+</button>
+        <button disabled={scale >= 2.4} onClick={() => zoom(1)}>+</button>
         <input className="pdf-find" type="search" aria-label="Find on PDF page" placeholder="Find on page"
           value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {
             if (e.key === "Enter" && matches.length && !e.nativeEvent.isComposing) {
